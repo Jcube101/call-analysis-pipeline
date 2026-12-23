@@ -435,9 +435,10 @@ not enough memory for Stage 2. This 162 minute recording needs roughly 3.2 GB mo
   - split the recording into shorter files.
 Estimated peak 5.5 GB (a measured 5.3 GB base for torch, CUDA and the pyannote models, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
 System commit limit 30.4 GB, currently free 2.9 GB.
+The biggest memory users are listed in the server window.
 ```
 
-**The list of apps is in the server window, not in the browser.** The browser gets only the numbers and advice above, because anyone who has the server URL can see them. The window running the server (the terminal for `main.py`, and `output\server_8010.log` with `-LogFile`) also shows the five apps holding the most commit:
+**The list of apps is in the server window, not in the browser.** The browser gets only the message above, with no app names, because anyone who has the server URL can see it. The window running the server (the terminal for `main.py`, and `output\server_8010.log` with `-LogFile`) also shows the five apps holding the most commit:
 
 ```
 [Stage 2] Not enough memory. Top apps by commit, excluding this process:
