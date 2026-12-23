@@ -6,10 +6,14 @@ model, no GPU and no audio beyond a generated file of silence. The commit
 numbers and the process list are mocked. The two Windows-only tests at the end
 call the real queries, because a mock cannot catch a wrong ctypes struct.
 
+The names of running programs go to the server terminal only: the error raised
+here reaches the browser. tests/test_api.py checks that end to end.
+
 Uses the private copy of diarize.py that tests/test_diarize_reid.py loads
 without pyannote.
 """
 
+import io
 import os
 import sys
 
@@ -31,14 +35,15 @@ def two_minute_wav(tmp_path):
 # Unsorted, and this process is the largest entry so that exclusion shows.
 def _processes():
     return [
-        ("Code.exe", 22, 900.0),
-        ("chrome.exe", 11, 3000.0),
+        ("zz-editor.exe", 22, 900.0),
+        ("zz-browser.exe", 11, 3000.0),
         ("python.exe", os.getpid(), 9999.0),
-        ("small.exe", 77, 5.0),
-        ("MsMpEng.exe", 33, 700.4),
-        ("chrome.exe", 44, 650.0),
-        ("Teams.exe", 55, 600.0),
-        ("tiny.exe", 66, 10.0),
+        ("zz-small.exe", 77, 5.0),
+        ("zz-antivirus.exe", 33, 700.0),
+        ("zz-browser.exe", 44, 650.0),
+        ("zz-chat.exe", 55, 600.0),
+        ("Memory Compression", 88, 20.0),
+        ("zz-tiny.exe", 66, 10.0),
     ]
 
 
@@ -58,8 +63,8 @@ def _mock_memory(monkeypatch, free_mb, limit_mb=16 * 1024, committed_mb=512.0,
     return calls
 
 
-# The message as it was before the diagnostics were added.
-_EXISTING_LINES = [
+# The whole error: estimate, commit numbers and generic advice.
+_ERROR_LINES = [
     "not enough memory for Stage 2. This 2 minute recording needs roughly 4.8 GB "
     "more commit headroom and only 1.0 GB is available.",
     "  - close other applications and retry, or",
@@ -68,23 +73,58 @@ _EXISTING_LINES = [
     "Estimated peak 5.3 GB (a measured 5.3 GB base for torch, CUDA and the "
     "pyannote models, plus 100 MB per hour of audio), of which 0.5 GB is already "
     "committed.",
+    "System commit limit 16.0 GB, currently free 1.0 GB.",
 ]
 
+_HEADING = "[Stage 2] Not enough memory. Top apps by commit, excluding this process:"
+_UNAVAILABLE = "[Stage 2] Top apps by commit: not available."
 
-def test_shortfall_message_adds_commit_numbers_and_top_five(monkeypatch, two_minute_wav):
+
+def _fail_preflight(wav):
+    """Run the check expecting a shortfall; return the error's lines."""
+    with pytest.raises(RuntimeError) as excinfo:
+        diarize._check_memory_headroom(wav)
+    return str(excinfo.value).split("\n")
+
+
+def test_shortfall_error_carries_numbers_and_advice_only(monkeypatch, two_minute_wav):
     _mock_memory(monkeypatch, free_mb=1024.0)
 
-    with pytest.raises(RuntimeError) as excinfo:
-        diarize._check_memory_headroom(two_minute_wav)
+    assert _fail_preflight(two_minute_wav) == _ERROR_LINES
 
-    assert str(excinfo.value).split("\n") == _EXISTING_LINES + [
-        "System commit limit 16.0 GB, currently free 1.0 GB.",
-        "Top processes by commit, excluding this one:",
-        "  chrome.exe (PID 11): 3000 MB",
-        "  Code.exe (PID 22): 900 MB",
-        "  MsMpEng.exe (PID 33): 700 MB",
-        "  chrome.exe (PID 44): 650 MB",
-        "  Teams.exe (PID 55): 600 MB",
+
+def test_server_output_lists_the_top_five_apps(monkeypatch, two_minute_wav, capsys):
+    _mock_memory(monkeypatch, free_mb=1024.0)
+
+    _fail_preflight(two_minute_wav)
+
+    assert capsys.readouterr().out.splitlines() == [
+        _HEADING,
+        "[Stage 2]   zz-browser: 3.6 GB (2 processes)",
+        "[Stage 2]   zz-editor: 0.9 GB (1 process)",
+        "[Stage 2]   zz-antivirus: 0.7 GB (1 process)",
+        "[Stage 2]   zz-chat: 0.6 GB (1 process)",
+        "[Stage 2]   Memory Compression: 0.0 GB (1 process)",
+    ]
+
+
+def test_many_small_processes_of_one_app_are_summed(monkeypatch, two_minute_wav, capsys):
+    """No single one is large; together they outrank a 2000 MB process.
+
+    The casing and ".exe" suffix vary, and this process shares the app's name so
+    that it would be counted if exclusion went by group rather than by PID.
+    """
+    spellings = ["msedge.exe", "MSEdge.EXE", "msedge"]
+    processes = [("zz-big.exe", 1, 2000.0), ("msedge.exe", os.getpid(), 9999.0)]
+    processes += [(spellings[i % 3], 100 + i, 121.0) for i in range(22)]
+    _mock_memory(monkeypatch, free_mb=1024.0, processes=lambda: processes)
+
+    _fail_preflight(two_minute_wav)
+
+    assert capsys.readouterr().out.splitlines() == [
+        _HEADING,
+        "[Stage 2]   msedge: 2.6 GB (22 processes)",
+        "[Stage 2]   zz-big: 2.0 GB (1 process)",
     ]
 
 
@@ -111,17 +151,44 @@ def _raise():
 
 @pytest.mark.parametrize("processes", [_raise, lambda: []], ids=["raises", "empty"])
 def test_shortfall_is_still_reported_when_processes_cannot_be_listed(
-    monkeypatch, two_minute_wav, processes
+    monkeypatch, two_minute_wav, capsys, processes
 ):
     _mock_memory(monkeypatch, free_mb=1024.0, processes=processes)
 
-    with pytest.raises(RuntimeError) as excinfo:
-        diarize._check_memory_headroom(two_minute_wav)
+    assert _fail_preflight(two_minute_wav) == _ERROR_LINES
+    assert capsys.readouterr().out.splitlines() == [_UNAVAILABLE]
 
-    assert str(excinfo.value).split("\n") == _EXISTING_LINES + [
-        "System commit limit 16.0 GB, currently free 1.0 GB.",
-        "Top processes by commit: not available.",
-    ]
+
+def test_app_name_the_terminal_cannot_encode_does_not_replace_the_error(
+    monkeypatch, two_minute_wav
+):
+    """A piped cp1252 stdout cannot encode every name (KNOWN-ISSUES.md §3)."""
+    _mock_memory(monkeypatch, free_mb=1024.0,
+                 processes=lambda: [("zz-\u2265.exe", 11, 2048.0)])
+    raw = io.BytesIO()
+    stdout = io.TextIOWrapper(raw, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    assert _fail_preflight(two_minute_wav) == _ERROR_LINES
+    stdout.flush()
+    assert "zz-?: 2.0 GB (1 process)" in raw.getvalue().decode("cp1252")
+
+
+class _BrokenStdout:
+    encoding = "utf-8"
+
+    def write(self, text):
+        raise OSError("pipe closed")
+
+    def flush(self):
+        pass
+
+
+def test_broken_stdout_does_not_replace_the_error(monkeypatch, two_minute_wav):
+    _mock_memory(monkeypatch, free_mb=1024.0)
+    monkeypatch.setattr(sys, "stdout", _BrokenStdout())
+
+    assert _fail_preflight(two_minute_wav) == _ERROR_LINES
 
 
 # ---------------------------------------------------------------------------

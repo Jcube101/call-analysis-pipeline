@@ -101,7 +101,7 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [x] **Sub-modes renamed** — "Analyse Audio" and "Report from Transcript"
 - [x] **Model selector helper text** — explains Claude Haiku vs Sonnet and Gemini Flash vs Pro tradeoffs
 - [x] **Demo tab Markdown rendering fixed**
-- [x] **Unit test suite** — pytest, 4 modules (config, export, api, report), 88 tests, all passing; includes API key leak prevention tests across all output surfaces (now 10 modules, 271 tests — see v1.1)
+- [x] **Unit test suite** — pytest, 4 modules (config, export, api, report), 88 tests, all passing; includes API key leak prevention tests across all output surfaces (now 10 modules, 275 tests — see v1.1)
 - [x] **Integration tests completed manually** — full pipeline on real M4A files, all stages, Claude and Gemini models, two-pass renaming workflow
 - [x] **API tests completed manually** — all endpoints validated: /analyse, /report-from-json, /status, /reconnect, /download/*, WebSocket, disk recovery
 
@@ -151,8 +151,8 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [x] **Free the Whisper model after each API job (2026-10-14)** — `_release_whisper()` after `complete` / `error`; `RELEASE_WHISPER_AFTER_JOB=0` restores holding it until exit; `ctranslate2` and `faster-whisper` pinned (KNOWN-ISSUES.md §2)
 - [x] **Track `tools/swap_speakers.py`** — swaps two speaker labels in a transcript JSON; refuses to overwrite the input or run with an unknown label
 - [x] **Stage 5 speaker identification guidance** — one shared "Identifying speakers" block in every `prompts/*.md`: who-is-who context hints are ground truth, otherwise identify speakers from what they say, "one of them" when unsure, no talk-share numbers when labels are unreliable, one confidence line at the top; the CONTEXT HINTS header now calls the hints authoritative facts
-- [x] **Self-diagnosing memory preflight** — the Stage 2 "not enough memory" error names the commit limit, free commit and the top 5 processes by commit; each API job logs `Commit headroom: free X of Y GB` (KNOWN-ISSUES.md §1)
-- [x] **Unit tests at 271** — 10 modules: config, export, api, report, models, progress, merge_transcripts, diarize_reid, swap_speakers, memory_preflight
+- [x] **Self-diagnosing memory preflight** — the Stage 2 "not enough memory" error states the commit limit and free commit; the server window, not the browser, lists the top 5 apps by commit; each API job logs `Commit headroom: free X of Y GB` (KNOWN-ISSUES.md §1)
+- [x] **Unit tests at 275** — 10 modules: config, export, api, report, models, progress, merge_transcripts, diarize_reid, swap_speakers, memory_preflight
 
 ---
 

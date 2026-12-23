@@ -174,23 +174,48 @@ def _process_commit_list() -> list[tuple[str, int, float]]:
         offset += entry.NextEntryOffset
 
 
-def _memory_diagnostics(free_mb: float, limit_mb: float) -> list[str]:
-    """Lines for the preflight error saying what is using up commit. Never raises:
-    a failure here must not replace the error it is describing."""
-    lines = [
-        f"System commit limit {limit_mb / 1024:.1f} GB, currently free {free_mb / 1024:.1f} GB."
-    ]
+def _top_apps_by_commit(count: int = 5) -> list[tuple[str, float, int]]:
+    """(app, commit in MB, process count) for the largest apps, this process excluded.
+
+    Processes are grouped by image name, ignoring case and a trailing ".exe": a
+    browser runs dozens, none of them large on its own.
+    """
+    own = os.getpid()
+    apps: dict[str, tuple[str, float, int]] = {}
+    for name, pid, mb in _process_commit_list():
+        if pid == own:
+            continue
+        if name.lower().endswith(".exe"):
+            name = name[:-4]
+        shown, total, processes = apps.get(name.lower(), (name, 0.0, 0))
+        apps[name.lower()] = (shown, total + mb, processes + 1)
+    return sorted(apps.values(), key=lambda app: app[1], reverse=True)[:count]
+
+
+def _print_top_apps() -> None:
+    """Print what is holding commit to the server terminal, and only there.
+
+    Kept out of the error message: that reaches the browser, and the names of
+    the programs running on this machine should not. Never raises, so a failed
+    listing or print cannot replace the memory error it goes with.
+    """
     try:
-        own = os.getpid()
-        others = [p for p in _process_commit_list() if p[1] != own]
-        top = sorted(others, key=lambda p: p[2], reverse=True)[:5]
+        apps = _top_apps_by_commit()
     except Exception:
-        top = []
-    if not top:
-        return lines + ["Top processes by commit: not available."]
-    lines.append("Top processes by commit, excluding this one:")
-    lines += [f"  {name} (PID {pid}): {mb:.0f} MB" for name, pid, mb in top]
-    return lines
+        apps = []
+    lines = ["[Stage 2] Top apps by commit: not available."]
+    if apps:
+        lines = ["[Stage 2] Not enough memory. Top apps by commit, excluding this process:"]
+        lines += [
+            f"[Stage 2]   {name}: {mb / 1024:.1f} GB ({n} process{'' if n == 1 else 'es'})"
+            for name, mb, n in apps
+        ]
+    try:
+        # A piped cp1252 stdout cannot encode every image name.
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        print("\n".join(lines).encode(encoding, "replace").decode(encoding), flush=True)
+    except Exception:
+        pass
 
 
 def _process_commit_mb() -> Optional[float]:
@@ -266,6 +291,7 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
     already = _process_commit_mb() or 0.0
     needed = max(0.0, peak - already)
     if available < needed:
+        _print_top_apps()
         raise RuntimeError(
             "\n".join([
                 f"not enough memory for Stage 2. This {hours * 60:.0f} minute "
@@ -278,7 +304,9 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
                 f"{_STAGE2_BASE_MB / 1024:.1f} GB base for torch, CUDA and the "
                 f"pyannote models, plus {_STAGE2_PER_HOUR_MB} MB per hour of audio), "
                 f"of which {already / 1024:.1f} GB is already committed.",
-            ] + _memory_diagnostics(available, limit))
+                f"System commit limit {limit / 1024:.1f} GB, currently free "
+                f"{available / 1024:.1f} GB.",
+            ])
         )
 
 
