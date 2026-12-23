@@ -121,25 +121,30 @@ these constants if Stage 2's memory profile changes again.
 
 ### When the preflight fails: "not enough memory for Stage 2"
 
-The error says what is holding commit: the system commit limit, the free commit
-it compared against, and the five largest processes by commit (name, PID, MB),
-this one excluded. It reaches the frontend whole, so anyone who can reach the
-server sees those process names when it fails. Do not rely on it
-only showing when memory is genuinely short: keep the server URL private. The API server also logs
+The error carries numbers and advice only: the estimate, the system commit limit
+and the free commit it compared against. It reaches the browser (the WebSocket
+`error` message, `/status`, `/reconnect`), so it names no programs. The five apps
+holding the most commit are printed to the **server window** (and the `-LogFile`
+log) just before it, processes grouped by image name, this process excluded, as
+in `msedge: 2.6 GB (22 processes)`. The API server also logs
 `[job ...] Commit headroom: free X of Y GB` at the start of every pipeline job.
 What to close and how to set a fixed page file: README, "Troubleshooting".
 
+- **Keep names out of the error.**
+  `tests/test_api.py::test_preflight_app_names_stay_on_the_server` fails if one
+  reaches the job dict, a WebSocket message, `/status`, `/reconnect` or the job
+  folder.
 - **The list comes from `NtQuerySystemInformation`**, not `OpenProcess` per PID,
   which is refused for services and protected processes without elevation. It
-  matched `Get-Process` exactly, the antivirus included (2026-12-23). psutil is
-  not a dependency.
-- **Single processes under-report multi-process apps.** At that check the top
-  line for VS Code was 690 MB and Edge was not listed, while VS Code held 3.0 GB
-  over 18 processes and Edge 2.6 GB over 22.
-- **The processes do not add up to the total.** 20.9 GB of private bytes against
+  matched `Get-Process`, the antivirus included (2026-12-23). psutil is not a
+  dependency.
+- **Grouped because single processes under-report.** On 2026-12-23 the largest
+  VS Code process was 690 MB and Edge was not in the top five processes, while VS
+  Code held 3.0 GB over 18 processes and Edge 2.6 GB over 22.
+- **The apps do not add up to the total.** 20.9 GB of private bytes against
   27.1 GB committed; the rest belongs to no process.
-- **A system-managed page file can already be large** (23.0 GB allocated here),
-  so a smaller fixed size would lower the commit limit.
+- **A system-managed page file can already be large** (23.0 GB was allocated here
+  before it was fixed at 40 GB), so a smaller fixed size would lower the limit.
 
 ### Still true, and still not fixed
 

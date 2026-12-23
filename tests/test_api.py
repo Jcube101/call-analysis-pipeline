@@ -1660,27 +1660,54 @@ def test_commit_headroom_line_cannot_fail_a_job(client, monkeypatch, capsys, sta
         jobs.pop(job_id, None)
 
 
-def test_preflight_error_reaches_the_client_unchanged(client, monkeypatch):
-    message = "\n".join([
-        "not enough memory for Stage 2. This 2 minute recording needs roughly 4.8 GB.",
-        "  - close other applications and retry, or",
-        "System commit limit 16.0 GB, currently free 1.0 GB.",
-        "Top processes by commit, excluding this one:",
-        "  chrome.exe (PID 11): 3000 MB",
+def test_preflight_app_names_stay_on_the_server(client, monkeypatch, capsys, tmp_path):
+    """The real preflight raises inside a real job. The numbers reach the client;
+    the names of the programs running on this machine only reach the terminal."""
+    import numpy as np
+    import soundfile as sf
+    from tests.test_diarize_reid import diarize as real_diarize  # no pyannote
+
+    wav = str(tmp_path / "two_minutes.wav")
+    sf.write(wav, np.zeros(120_000, dtype=np.float32), 1000)
+    monkeypatch.setattr(real_diarize, "_commit_status_mb", lambda: (1024.0, 16 * 1024.0))
+    monkeypatch.setattr(real_diarize, "_process_commit_mb", lambda: 512.0)
+    monkeypatch.setattr(real_diarize, "_process_commit_list", lambda: [
+        ("zz-private-browser.exe", 11, 3000.0),
+        ("ZZ-Secret-Notes.exe", 22, 900.0),
     ])
 
-    def failing_diarize(*args, **kwargs):
-        raise RuntimeError(message)
-
     _stub_heavy_stages(monkeypatch, _outcome("ok"))
-    monkeypatch.setattr(_api.diarize, "run", failing_diarize, raising=False)
+    monkeypatch.setattr(_api.diarize, "run",
+                        lambda *a, **k: real_diarize._check_memory_headroom(wav), raising=False)
+    sent = []  # what would go out over a live socket
+    monkeypatch.setattr(_api, "_send_ws", lambda job_id, payload: sent.append(payload))
     job_id, job = _run_job(client)
     try:
         assert job["status"] == "error"
-        assert job["error"] == message
-        errors = [m for m in job["message_queue"] if m["type"] == "error"]
-        assert errors == [{"type": "error", "message": message}]
-        assert client.get(f"/status/{job_id}").json()["error"] == message
-        assert client.get(f"/reconnect/{job_id}").json()["error"] == message
+        message = job["error"]
+        assert "needs roughly 4.8 GB more commit headroom" in message
+        assert message.endswith("System commit limit 16.0 GB, currently free 1.0 GB.")
+
+        status = client.get(f"/status/{job_id}")
+        reconnect = client.get(f"/reconnect/{job_id}")
+        with client.websocket_connect(f"/ws/{job_id}") as ws:
+            replayed = [ws.receive_json() for _ in job["message_queue"]]
+        error = {"type": "error", "message": message}
+        assert sent[-1] == error and replayed[-1] == error
+        assert status.json()["error"] == message
+        assert reconnect.json()["error"] == message
+
+        visible = [repr(job), json.dumps(sent), json.dumps(replayed), status.text, reconnect.text]
+        for folder, _, names in os.walk(job["output_dir"]):
+            for name in names:
+                with open(os.path.join(folder, name), "rb") as f:
+                    visible.append(f.read().decode("utf-8", "replace"))
+        seen_by_client = "\n".join(visible).lower()
+        for app in ("zz-private-browser", "zz-secret-notes"):
+            assert app not in seen_by_client
+
+        out = capsys.readouterr().out
+        assert "zz-private-browser: 2.9 GB (1 process)" in out
+        assert "ZZ-Secret-Notes: 0.9 GB (1 process)" in out
     finally:
         jobs.pop(job_id, None)

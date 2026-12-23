@@ -387,7 +387,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-271 tests across 10 modules. Covers: the Stage 2 memory preflight message and the commit-headroom log line, config loading, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+275 tests across 10 modules. Covers: the Stage 2 memory preflight message and the commit-headroom log line, config loading, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -435,14 +435,20 @@ not enough memory for Stage 2. This 162 minute recording needs roughly 3.2 GB mo
   - split the recording into shorter files.
 Estimated peak 5.5 GB (a measured 5.3 GB base for torch, CUDA and the pyannote models, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
 System commit limit 30.4 GB, currently free 2.9 GB.
-Top processes by commit, excluding this one:
-  <name> (PID <pid>): <MB> MB
-  ...
+```
+
+**The list of apps is in the server window, not in the browser.** The browser gets only the numbers and advice above, because anyone who has the server URL can see them. The window running the server (the terminal for `main.py`, and `output\server_8010.log` with `-LogFile`) also shows the five apps holding the most commit:
+
+```
+[Stage 2] Not enough memory. Top apps by commit, excluding this process:
+[Stage 2]   msedge: 2.6 GB (22 processes)
+[Stage 2]   <app>: <size> GB (<count> processes)
+...
 ```
 
 **It is about commit headroom, not RAM.** Commit is the memory Windows has promised to programs, backed by RAM or the page file. The commit limit is roughly RAM plus page file size, and Windows refuses allocations once it is reached, even while Task Manager still shows free RAM. A machine with 1 GB of RAM free can also have plenty of headroom. Task Manager → Performance → Memory → **Committed** shows used / limit. The API server logs `[job ...] Commit headroom: free X of Y GB` as each job starts.
 
-**What to close.** Start with the processes in the message. Each line is one process, and browsers, VS Code and chat apps run many, so an app can use far more than its largest line, or not be listed at all. Close the whole app. For totals per app:
+**What to close.** Start with the apps in that list. Each line adds up all of an app's processes, so close the whole app, not just one window. To see more than five:
 
 ```powershell
 Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ App = $_.Name; CommitMB = [math]::Round(($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB) } } | Sort-Object CommitMB -Descending | Select-Object -First 10
@@ -458,6 +464,15 @@ Then run the file again; the server does not need a restart. Some commit (driver
 4. Restart Windows.
 
 Choose a value **above** the size from step 1, or the limit goes down, and make sure the drive has that much free space.
+
+- **Low on RAM?** The commit limit is RAM plus page file, so a larger fixed page file adds headroom at the cost of disk space only. These commands set 40 GB (run in an **Administrator** PowerShell), then restart Windows. They need about 40 GB of free disk:
+
+  ```powershell
+  $cs = Get-CimInstance Win32_ComputerSystem
+  Set-CimInstance -InputObject $cs -Property @{AutomaticManagedPagefile = $false}
+  $pf = Get-CimInstance Win32_PageFileSetting -Filter "Name='C:\\pagefile.sys'"
+  if ($pf) { Set-CimInstance -InputObject $pf -Property @{InitialSize=[uint32]40960; MaximumSize=[uint32]40960} } else { New-CimInstance -ClassName Win32_PageFileSetting -Property @{Name='C:\pagefile.sys'; InitialSize=[uint32]40960; MaximumSize=[uint32]40960} }
+  ```
 
 ## Known limitations
 
