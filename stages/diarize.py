@@ -306,6 +306,7 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
                 f"of which {already / 1024:.1f} GB is already committed.",
                 f"System commit limit {limit / 1024:.1f} GB, currently free "
                 f"{available / 1024:.1f} GB.",
+                "The biggest memory users are listed in the server window.",
             ])
         )
 

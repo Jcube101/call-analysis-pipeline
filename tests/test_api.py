@@ -1686,7 +1686,10 @@ def test_preflight_app_names_stay_on_the_server(client, monkeypatch, capsys, tmp
         assert job["status"] == "error"
         message = job["error"]
         assert "needs roughly 4.8 GB more commit headroom" in message
-        assert message.endswith("System commit limit 16.0 GB, currently free 1.0 GB.")
+        assert message.endswith(
+            "System commit limit 16.0 GB, currently free 1.0 GB.\n"
+            "The biggest memory users are listed in the server window."
+        )
 
         status = client.get(f"/status/{job_id}")
         reconnect = client.get(f"/reconnect/{job_id}")

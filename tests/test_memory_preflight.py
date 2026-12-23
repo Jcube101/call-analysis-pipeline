@@ -74,6 +74,7 @@ _ERROR_LINES = [
     "pyannote models, plus 100 MB per hour of audio), of which 0.5 GB is already "
     "committed.",
     "System commit limit 16.0 GB, currently free 1.0 GB.",
+    "The biggest memory users are listed in the server window.",
 ]
 
 _HEADING = "[Stage 2] Not enough memory. Top apps by commit, excluding this process:"

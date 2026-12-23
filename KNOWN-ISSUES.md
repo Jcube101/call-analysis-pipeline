@@ -122,8 +122,9 @@ these constants if Stage 2's memory profile changes again.
 ### When the preflight fails: "not enough memory for Stage 2"
 
 The error carries numbers and advice only: the estimate, the system commit limit
-and the free commit it compared against. It reaches the browser (the WebSocket
-`error` message, `/status`, `/reconnect`), so it names no programs. The five apps
+and the free commit it compared against, then a line pointing to the server
+window. It reaches the browser (the WebSocket `error` message, `/status`,
+`/reconnect`), so it names no programs. The five apps
 holding the most commit are printed to the **server window** (and the `-LogFile`
 log) just before it, processes grouped by image name, this process excluded, as
 in `msedge: 2.6 GB (22 processes)`. The API server also logs
