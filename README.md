@@ -429,11 +429,11 @@ The following API endpoints have been validated manually:
 Before Stage 2 starts, the pipeline estimates the memory the run needs and stops with this if it will not fit:
 
 ```
-not enough memory for Stage 2. This 162 minute recording needs roughly 3.4 GB more commit headroom and only 2.9 GB is available.
+not enough memory for Stage 2. This 162 minute recording needs roughly 3.2 GB more commit headroom and only 2.9 GB is available.
   - close other applications and retry, or
   - raise the Windows page file size, or
   - split the recording into shorter files.
-Estimated peak 5.7 GB (a measured 5.3 GB base for torch, CUDA and the pyannote models, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
+Estimated peak 5.5 GB (a measured 5.3 GB base for torch, CUDA and the pyannote models, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
 System commit limit 30.4 GB, currently free 2.9 GB.
 Top processes by commit, excluding this one:
   <name> (PID <pid>): <MB> MB

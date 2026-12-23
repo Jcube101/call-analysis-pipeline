@@ -133,11 +133,11 @@ What to close and how to set a fixed page file: README, "Troubleshooting".
   matched `Get-Process` exactly, the antivirus included (2026-12-23). psutil is
   not a dependency.
 - **Single processes under-report multi-process apps.** At that check the top
-  line for VS Code was 690 MB and Edge was not listed, while VS Code held 3.1 GB
-  over 18 processes and Edge 2.7 GB over 22.
+  line for VS Code was 690 MB and Edge was not listed, while VS Code held 3.0 GB
+  over 18 processes and Edge 2.6 GB over 22.
 - **The processes do not add up to the total.** 20.9 GB of private bytes against
   27.1 GB committed; the rest belongs to no process.
-- **A system-managed page file can already be large** (23.5 GB allocated here),
+- **A system-managed page file can already be large** (23.0 GB allocated here),
   so a smaller fixed size would lower the commit limit.
 
 ### Still true, and still not fixed
