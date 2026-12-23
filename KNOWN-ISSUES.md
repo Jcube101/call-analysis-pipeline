@@ -124,7 +124,8 @@ these constants if Stage 2's memory profile changes again.
 The error says what is holding commit: the system commit limit, the free commit
 it compared against, and the five largest processes by commit (name, PID, MB),
 this one excluded. It reaches the frontend whole, so anyone who can reach the
-server sees those process names when it fails. The API server also logs
+server sees those process names when it fails. Do not rely on it
+only showing when memory is genuinely short: keep the server URL private. The API server also logs
 `[job ...] Commit headroom: free X of Y GB` at the start of every pipeline job.
 What to close and how to set a fixed page file: README, "Troubleshooting".
 
