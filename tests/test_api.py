@@ -1626,3 +1626,61 @@ def test_whisper_release_error_is_logged_not_raised(client, monkeypatch, capsys,
         assert f"[job {job_id}] Memory at job end" in out
     finally:
         jobs.pop(job_id, None)
+
+
+# ---------------------------------------------------------------------------
+# Memory: commit headroom at job start, and the Stage 2 preflight error
+# ---------------------------------------------------------------------------
+
+def test_pipeline_logs_commit_headroom_once_at_job_start(client, monkeypatch, capsys):
+    _stub_heavy_stages(monkeypatch, _outcome("ok"))
+    monkeypatch.setattr(_api.diarize, "_commit_status_mb",
+                        lambda: (3.25 * 1024, 30.42 * 1024), raising=False)
+    job_id, job = _run_job(client)
+    try:
+        assert job["status"] == "complete", job.get("error")
+        out = capsys.readouterr().out
+        line = f"[job {job_id}] Commit headroom: free 3.2 of 30.4 GB"
+        assert out.count(f"[job {job_id}] Commit headroom:") == 1
+        assert line in out
+        assert out.index(line) < out.index(f"[job {job_id}] Pipeline complete")
+    finally:
+        jobs.pop(job_id, None)
+
+
+@pytest.mark.parametrize("status", [lambda: None, lambda: 1 / 0], ids=["unavailable", "raises"])
+def test_commit_headroom_line_cannot_fail_a_job(client, monkeypatch, capsys, status):
+    _stub_heavy_stages(monkeypatch, _outcome("ok"))
+    monkeypatch.setattr(_api.diarize, "_commit_status_mb", status, raising=False)
+    job_id, job = _run_job(client)
+    try:
+        assert job["status"] == "complete", job.get("error")
+        assert f"[job {job_id}] Commit headroom: n/a" in capsys.readouterr().out
+    finally:
+        jobs.pop(job_id, None)
+
+
+def test_preflight_error_reaches_the_client_unchanged(client, monkeypatch):
+    message = "\n".join([
+        "not enough memory for Stage 2. This 2 minute recording needs roughly 4.8 GB.",
+        "  - close other applications and retry, or",
+        "System commit limit 16.0 GB, currently free 1.0 GB.",
+        "Top processes by commit, excluding this one:",
+        "  chrome.exe (PID 11): 3000 MB",
+    ])
+
+    def failing_diarize(*args, **kwargs):
+        raise RuntimeError(message)
+
+    _stub_heavy_stages(monkeypatch, _outcome("ok"))
+    monkeypatch.setattr(_api.diarize, "run", failing_diarize, raising=False)
+    job_id, job = _run_job(client)
+    try:
+        assert job["status"] == "error"
+        assert job["error"] == message
+        errors = [m for m in job["message_queue"] if m["type"] == "error"]
+        assert errors == [{"type": "error", "message": message}]
+        assert client.get(f"/status/{job_id}").json()["error"] == message
+        assert client.get(f"/reconnect/{job_id}").json()["error"] == message
+    finally:
+        jobs.pop(job_id, None)

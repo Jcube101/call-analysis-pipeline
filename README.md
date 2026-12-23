@@ -387,7 +387,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-260 tests across 9 modules. Covers: config loading, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+271 tests across 10 modules. Covers: the Stage 2 memory preflight message and the commit-headroom log line, config loading, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -421,6 +421,43 @@ The following API endpoints have been validated manually:
 - `GET /download/{job_id}/report` → correct `.md` file
 - `WebSocket /ws/{job_id}` → real-time stage progress messages
 - Job disk recovery after server restart
+
+## Troubleshooting
+
+### Not enough memory for Stage 2
+
+Before Stage 2 starts, the pipeline estimates the memory the run needs and stops with this if it will not fit:
+
+```
+not enough memory for Stage 2. This 162 minute recording needs roughly 3.2 GB more commit headroom and only 2.9 GB is available.
+  - close other applications and retry, or
+  - raise the Windows page file size, or
+  - split the recording into shorter files.
+Estimated peak 5.5 GB (a measured 5.3 GB base for torch, CUDA and the pyannote models, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
+System commit limit 30.4 GB, currently free 2.9 GB.
+Top processes by commit, excluding this one:
+  <name> (PID <pid>): <MB> MB
+  ...
+```
+
+**It is about commit headroom, not RAM.** Commit is the memory Windows has promised to programs, backed by RAM or the page file. The commit limit is roughly RAM plus page file size, and Windows refuses allocations once it is reached, even while Task Manager still shows free RAM. A machine with 1 GB of RAM free can also have plenty of headroom. Task Manager → Performance → Memory → **Committed** shows used / limit. The API server logs `[job ...] Commit headroom: free X of Y GB` as each job starts.
+
+**What to close.** Start with the processes in the message. Each line is one process, and browsers, VS Code and chat apps run many, so an app can use far more than its largest line, or not be listed at all. Close the whole app. For totals per app:
+
+```powershell
+Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ App = $_.Name; CommitMB = [math]::Round(($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB) } } | Sort-Object CommitMB -Descending | Select-Object -First 10
+```
+
+Then run the file again; the server does not need a restart. Some commit (drivers, GPU, shared memory) belongs to no process, so the list never adds up to the total. Splitting the recording helps little, since the estimate grows by only 100 MB per hour of audio.
+
+**Fixed page file.** With "Automatically manage paging file size" (the default) Windows grows the page file on demand, and the check reads the limit as it is now. A large fixed size raises the limit up front:
+
+1. See how big the page file is now: `Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize` (MB).
+2. Run `SystemPropertiesAdvanced`, then Performance → Settings → Advanced → Virtual memory → Change.
+3. Untick "Automatically manage paging file size for all drives", select the drive, choose **Custom size**, set Initial and Maximum to the same value, then Set.
+4. Restart Windows.
+
+Choose a value **above** the size from step 1, or the limit goes down, and make sure the drive has that much free space.
 
 ## Known limitations
 

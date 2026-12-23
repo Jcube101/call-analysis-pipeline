@@ -59,8 +59,9 @@ _STAGE2_BASE_MB = 5400
 _STAGE2_PER_HOUR_MB = 100
 
 
-def _available_commit_mb() -> Optional[float]:
-    """Commit headroom in MB, or None where that cannot be queried (non-Windows)."""
+def _commit_status_mb() -> Optional[tuple[float, float]]:
+    """(free commit, commit limit) in MB, or None where that cannot be queried
+    (non-Windows)."""
     try:
         import ctypes
         import ctypes.wintypes as wintypes
@@ -82,9 +83,114 @@ def _available_commit_mb() -> Optional[float]:
         status.dwLength = ctypes.sizeof(_MemoryStatusEx)
         if not ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status)):
             return None
-        return status.ullAvailPageFile / 2 ** 20
+        return status.ullAvailPageFile / 2 ** 20, status.ullTotalPageFile / 2 ** 20
     except Exception:
         return None
+
+
+def _process_commit_list() -> list[tuple[str, int, float]]:
+    """(image name, PID, commit in MB) for every process on the system.
+
+    Uses NtQuerySystemInformation, which returns them all without opening any of
+    them. OpenProcess is refused for services and protected processes when not
+    elevated, which would silently drop large ones such as the antivirus.
+    Raises where the query is unavailable.
+    """
+    import ctypes
+
+    class _UnicodeString(ctypes.Structure):
+        _fields_ = [
+            ("Length", ctypes.c_ushort),
+            ("MaximumLength", ctypes.c_ushort),
+            ("Buffer", ctypes.c_void_p),
+        ]
+
+    # The leading fields of SYSTEM_PROCESS_INFORMATION; each entry is longer
+    # than this, and NextEntryOffset is what steps over the rest.
+    class _SystemProcessInformation(ctypes.Structure):
+        _fields_ = [
+            ("NextEntryOffset", ctypes.c_ulong),
+            ("NumberOfThreads", ctypes.c_ulong),
+            ("WorkingSetPrivateSize", ctypes.c_longlong),
+            ("HardFaultCount", ctypes.c_ulong),
+            ("NumberOfThreadsHighWatermark", ctypes.c_ulong),
+            ("CycleTime", ctypes.c_ulonglong),
+            ("CreateTime", ctypes.c_longlong),
+            ("UserTime", ctypes.c_longlong),
+            ("KernelTime", ctypes.c_longlong),
+            ("ImageName", _UnicodeString),
+            ("BasePriority", ctypes.c_long),
+            ("UniqueProcessId", ctypes.c_void_p),
+            ("InheritedFromUniqueProcessId", ctypes.c_void_p),
+            ("HandleCount", ctypes.c_ulong),
+            ("SessionId", ctypes.c_ulong),
+            ("UniqueProcessKey", ctypes.c_size_t),
+            ("PeakVirtualSize", ctypes.c_size_t),
+            ("VirtualSize", ctypes.c_size_t),
+            ("PageFaultCount", ctypes.c_ulong),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+            ("PrivatePageCount", ctypes.c_size_t),  # bytes, despite the name
+        ]
+
+    system_process_information = 5
+    status_info_length_mismatch = 0xC0000004
+
+    query = ctypes.WinDLL("ntdll").NtQuerySystemInformation
+    query.argtypes = [
+        ctypes.c_ulong,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong),
+    ]
+    query.restype = ctypes.c_long
+
+    size = 512 * 1024
+    for _ in range(5):
+        buf = ctypes.create_string_buffer(size)
+        needed = ctypes.c_ulong()
+        status = query(system_process_information, buf, size, ctypes.byref(needed)) & 0xFFFFFFFF
+        if status != status_info_length_mismatch:
+            break
+        size = max(size * 2, needed.value + 64 * 1024)
+    if status != 0:
+        raise OSError(f"NtQuerySystemInformation failed: 0x{status:08X}")
+
+    processes = []
+    offset = 0
+    while True:
+        entry = _SystemProcessInformation.from_buffer(buf, offset)
+        image = entry.ImageName
+        name = ctypes.wstring_at(image.Buffer, image.Length // 2) if image.Buffer else "(unnamed)"
+        processes.append((name, entry.UniqueProcessId or 0, entry.PrivatePageCount / 2 ** 20))
+        if not entry.NextEntryOffset:
+            return processes
+        offset += entry.NextEntryOffset
+
+
+def _memory_diagnostics(free_mb: float, limit_mb: float) -> list[str]:
+    """Lines for the preflight error saying what is using up commit. Never raises:
+    a failure here must not replace the error it is describing."""
+    lines = [
+        f"System commit limit {limit_mb / 1024:.1f} GB, currently free {free_mb / 1024:.1f} GB."
+    ]
+    try:
+        own = os.getpid()
+        others = [p for p in _process_commit_list() if p[1] != own]
+        top = sorted(others, key=lambda p: p[2], reverse=True)[:5]
+    except Exception:
+        top = []
+    if not top:
+        return lines + ["Top processes by commit: not available."]
+    lines.append("Top processes by commit, excluding this one:")
+    lines += [f"  {name} (PID {pid}): {mb:.0f} MB" for name, pid, mb in top]
+    return lines
 
 
 def _process_commit_mb() -> Optional[float]:
@@ -144,9 +250,10 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
     come out of system headroom -- comparing the whole peak against headroom
     rejected the 2h43m file that completes three times out of three.
     """
-    available = _available_commit_mb()
-    if available is None:
+    status = _commit_status_mb()
+    if status is None:
         return  # cannot measure; do not block the run on a guess
+    available, limit = status
 
     try:
         import soundfile as sf
@@ -171,7 +278,7 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
                 f"{_STAGE2_BASE_MB / 1024:.1f} GB base for torch, CUDA and the "
                 f"pyannote models, plus {_STAGE2_PER_HOUR_MB} MB per hour of audio), "
                 f"of which {already / 1024:.1f} GB is already committed.",
-            ])
+            ] + _memory_diagnostics(available, limit))
         )
 
 
