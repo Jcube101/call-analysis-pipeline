@@ -529,6 +529,20 @@ def _log_memory(job_id: str, when: str) -> None:
         print(f"[job {job_id}] Memory at job {when}: unavailable ({e})", flush=True)
 
 
+def _log_commit_headroom(job_id: str) -> None:
+    """Print how much commit the system can still hand out as a job starts.
+
+    Stage 2's preflight fails on this number, so the log shows where it stood
+    even for jobs that pass.
+    """
+    try:
+        free, limit = diarize._commit_status_mb()  # TypeError when None
+        line = f"free {free / 1024:.1f} of {limit / 1024:.1f} GB"
+    except Exception:
+        line = "n/a"  # not Windows, or the query failed
+    print(f"[job {job_id}] Commit headroom: {line}", flush=True)
+
+
 def _release_whisper(job_id: str) -> None:
     """Free the Whisper model once a pipeline job has finished, complete or not.
 
@@ -559,6 +573,7 @@ def _run_pipeline(job_id: str, input_path: str, params: dict) -> None:
     output_dir = f"output/jobs/{job_id}"
     started_at = time.time()
     _log_memory(job_id, "start")
+    _log_commit_headroom(job_id)
 
     try:
         _configure_settings(params)

@@ -119,6 +119,27 @@ Budget is fitted from two measured peaks — 5404 MB at 2 minutes, 5670 MB at
 Before the audio change the same fit gave 5396 MB + 443 MB/hour; recalibrate
 these constants if Stage 2's memory profile changes again.
 
+### When the preflight fails: "not enough memory for Stage 2"
+
+The error says what is holding commit: the system commit limit, the free commit
+it compared against, and the five largest processes by commit (name, PID, MB),
+this one excluded. It reaches the frontend whole, so anyone who can reach the
+server sees those process names when it fails. The API server also logs
+`[job ...] Commit headroom: free X of Y GB` at the start of every pipeline job.
+What to close and how to set a fixed page file: README, "Troubleshooting".
+
+- **The list comes from `NtQuerySystemInformation`**, not `OpenProcess` per PID,
+  which is refused for services and protected processes without elevation. It
+  matched `Get-Process` exactly, the antivirus included (2026-12-23). psutil is
+  not a dependency.
+- **Single processes under-report multi-process apps.** At that check the top
+  line for VS Code was 690 MB and Edge was not listed, while VS Code held 3.1 GB
+  over 18 processes and Edge 2.7 GB over 22.
+- **The processes do not add up to the total.** 20.9 GB of private bytes against
+  27.1 GB committed; the rest belongs to no process.
+- **A system-managed page file can already be large** (23.5 GB allocated here),
+  so a smaller fixed size would lower the commit limit.
+
 ### Still true, and still not fixed
 
 Stage 2 is **not streaming**. `Inference.__call__` loads the whole signal once for

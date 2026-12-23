@@ -361,12 +361,15 @@ Unit tests live in `tests/`:
 - `tests/test_swap_speakers.py` — `tools/swap_speakers.py` via its CLI: both directions, metadata speaker list, matching `label` only, unknown label and A == B errors, output == input refused, `--dry-run`, warnings and other fields unchanged, non-ASCII names
 - `tests/test_models.py` — model registry shape, legacy ID remapping (with log line), unknown-value fallback, provider lookup
 - `tests/test_diarize_reid.py` — Stage 2 speaker re-identification outcome: ok, partial, failed (scikit-learn missing, exception before extraction, unreadable WAV, too few usable segments, clustering exception), the all-or-nothing label write-back, the fewer-speakers warning, and the non-UTF-8 stdout regression
+- `tests/test_memory_preflight.py` — the Stage 2 memory preflight message (existing lines unchanged, commit limit, free commit, top 5 processes excluding itself), silent pass with no process listing, a failing lister not masking the error, and two Windows-only checks of the real ctypes queries. `tests/test_api.py` covers the `Commit headroom` job-start line and the error reaching the client unchanged
 
 Run with: `pytest tests/ -v`
 
 Do **not** add unit tests for `stages/preprocess.py`, `stages/diarize.py`, or `stages/transcribe.py` — these require real model downloads and audio files and are covered by manual integration testing instead.
 
 **Exception: `tests/test_diarize_reid.py`** (added 2026-10-14, at the user's request). It tests only the MFCC + KMeans re-identification pass and the outcome it reports, which need no model download and no GPU: pyannote, torch and huggingface_hub are stubbed, the audio is a few seconds of generated tones, and librosa and scikit-learn run for real. Failures are forced by patching the feature step or the clustering step. It loads `diarize.py` under a private module name because `test_api.py` leaves an empty stub at `sys.modules["stages.diarize"]`. The reason for the exception: a silent re-identification failure degraded a real job's labels on 2026-10-14, and the fallback paths are only reachable by forcing them. Do not extend this to the pyannote pass itself.
+
+**Second exception: `tests/test_memory_preflight.py`** (added 2026-12-23, at the user's request). The preflight needs no model or GPU: commit numbers and the process list are mocked, and it reuses the private copy of `diarize.py` loaded by `test_diarize_reid.py`.
 
 Integration and API tests have been completed manually — see README.md for the full list of validated scenarios.
 
