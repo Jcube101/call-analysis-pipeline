@@ -1,6 +1,8 @@
 """Tests for config.py — Settings dataclass and validation."""
 
 import pytest
+
+import config
 from config import Settings, VALID_CONTEXTS
 
 
@@ -164,3 +166,50 @@ def test_release_whisper_after_job_off_values(monkeypatch, value):
 def test_release_whisper_after_job_on_values(monkeypatch, value):
     monkeypatch.setenv("RELEASE_WHISPER_AFTER_JOB", value)
     assert Settings().release_whisper_after_job is True
+
+
+# ---------------------------------------------------------------------------
+# DIARIZATION_BATCH_SIZE
+# ---------------------------------------------------------------------------
+
+def _batch_size_from(monkeypatch, capsys, value):
+    """(batch size, lines printed) for one env value; None means unset."""
+    if value is None:
+        monkeypatch.delenv("DIARIZATION_BATCH_SIZE", raising=False)
+    else:
+        monkeypatch.setenv("DIARIZATION_BATCH_SIZE", value)
+    monkeypatch.setattr(config, "_printed_once", set())
+    capsys.readouterr()
+    settings = Settings()
+    lines = [l for l in capsys.readouterr().out.splitlines() if "DIARIZATION" in l]
+    return settings.diarization_batch_size, lines
+
+
+@pytest.mark.parametrize("value, expected", [("32", 32), ("16", 16), ("8", 8), ("1", 1),
+                                             (" 4 ", 4), ("64", 64)])
+def test_diarization_batch_size_is_parsed_silently(monkeypatch, capsys, value, expected):
+    assert _batch_size_from(monkeypatch, capsys, value) == (expected, [])
+
+
+@pytest.mark.parametrize("value", [None, "", "   "], ids=["unset", "empty", "blank"])
+def test_missing_diarization_batch_size_is_16_with_one_line(monkeypatch, capsys, value):
+    assert _batch_size_from(monkeypatch, capsys, value) == (
+        16, ["[config] DIARIZATION_BATCH_SIZE is not set; using 16."]
+    )
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "abc", "8.5", "\u00b2"])
+def test_invalid_diarization_batch_size_is_16_with_one_line(monkeypatch, capsys, value):
+    assert _batch_size_from(monkeypatch, capsys, value) == (
+        16,
+        [f"[config] Warning: DIARIZATION_BATCH_SIZE {ascii(value)} is not a whole "
+         "number of 1 or more; using 16."],
+    )
+
+
+def test_diarization_batch_size_line_is_printed_once_per_process(monkeypatch, capsys):
+    """api.py builds Settings() at import and again when the server starts."""
+    _batch_size_from(monkeypatch, capsys, "nonsense")
+
+    assert Settings().diarization_batch_size == 16
+    assert capsys.readouterr().out == ""

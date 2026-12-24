@@ -16,6 +16,7 @@ without pyannote.
 import io
 import os
 import sys
+import types
 
 import numpy as np
 import pytest
@@ -57,6 +58,8 @@ def _mock_memory(monkeypatch, free_mb, limit_mb=16 * 1024, committed_mb=512.0,
         return processes()
 
     status = None if free_mb is None else (free_mb, limit_mb)
+    # Pinned: a .env with another DIARIZATION_BATCH_SIZE must not change these.
+    monkeypatch.setattr(diarize.settings, "diarization_batch_size", 16)
     monkeypatch.setattr(diarize, "_commit_status_mb", lambda: status)
     monkeypatch.setattr(diarize, "_process_commit_mb", lambda: committed_mb)
     monkeypatch.setattr(diarize, "_process_commit_list", fake_list)
@@ -65,14 +68,14 @@ def _mock_memory(monkeypatch, free_mb, limit_mb=16 * 1024, committed_mb=512.0,
 
 # The whole error: estimate, commit numbers and generic advice.
 _ERROR_LINES = [
-    "not enough memory for Stage 2. This 2 minute recording needs roughly 4.8 GB "
+    "not enough memory for Stage 2. This 2 minute recording needs roughly 3.5 GB "
     "more commit headroom and only 1.0 GB is available.",
     "  - close other applications and retry, or",
     "  - raise the Windows page file size, or",
     "  - split the recording into shorter files.",
-    "Estimated peak 5.3 GB (a measured 5.3 GB base for torch, CUDA and the "
-    "pyannote models, plus 100 MB per hour of audio), of which 0.5 GB is already "
-    "committed.",
+    "Estimated peak 4.0 GB (a measured 4.0 GB base for torch, CUDA and the "
+    "pyannote models at batch size 16, plus 100 MB per hour of audio), of which "
+    "0.5 GB is already committed.",
     "System commit limit 16.0 GB, currently free 1.0 GB.",
     "The biggest memory users are listed in the server window.",
 ]
@@ -190,6 +193,69 @@ def test_broken_stdout_does_not_replace_the_error(monkeypatch, two_minute_wav):
     monkeypatch.setattr(sys, "stdout", _BrokenStdout())
 
     assert _fail_preflight(two_minute_wav) == _ERROR_LINES
+
+
+# ---------------------------------------------------------------------------
+# The estimate depends on the batch size
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "batch_size, base_mb",
+    [
+        (4, 2950), (8, 3250), (16, 4100), (32, 5700),       # measured sizes
+        (1, 2950), (3, 2950), (5, 3250), (9, 4100),         # in between: next up
+        (17, 5700), (31, 5700),
+        (33, 5700), (64, 5700),                             # above 32: the 32 entry
+    ],
+)
+def test_base_estimate_for_a_batch_size(batch_size, base_mb):
+    assert diarize._stage2_base_mb(batch_size) == base_mb
+
+
+def test_configured_batch_size_decides_whether_a_run_fits(monkeypatch, two_minute_wav):
+    """4000 MB free is enough for batch 16 (3591 MB more) but not 32 (5191 MB)."""
+    _mock_memory(monkeypatch, free_mb=4000.0)
+    assert diarize._check_memory_headroom(two_minute_wav) is None
+
+    monkeypatch.setattr(diarize.settings, "diarization_batch_size", 32)
+    lines = _fail_preflight(two_minute_wav)
+
+    assert "needs roughly 5.1 GB more" in lines[0]
+    assert "a measured 5.6 GB base" in lines[4]
+    assert "at batch size 32," in lines[4]
+
+
+def test_estimate_note_for_the_job_start_line():
+    assert diarize.stage2_estimate_note(8) == (
+        "Stage 2 estimate 3.2 GB plus 100 MB per audio hour (batch size 8)"
+    )
+
+
+class _StubPipeline:
+    """Shaped like pyannote's: the segmentation size is a property that writes
+    to the inner inference object, the embedding size a plain attribute."""
+
+    def __init__(self):
+        self.inference = types.SimpleNamespace(batch_size=32)
+        self.embedding_batch_size = 32
+
+    @property
+    def segmentation_batch_size(self):
+        return self.inference.batch_size
+
+    @segmentation_batch_size.setter
+    def segmentation_batch_size(self, batch_size):
+        self.inference.batch_size = batch_size
+
+
+@pytest.mark.parametrize("batch_size", [4, 16, 32])
+def test_batch_size_is_set_on_both_models(batch_size):
+    pipeline = _StubPipeline()
+
+    diarize._apply_batch_size(pipeline, batch_size)
+
+    assert pipeline.inference.batch_size == batch_size
+    assert pipeline.embedding_batch_size == batch_size
 
 
 # ---------------------------------------------------------------------------

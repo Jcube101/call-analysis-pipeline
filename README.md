@@ -135,6 +135,20 @@ Edit `.env` and fill in:
 - `SPEAKER_NAMES` — comma-separated real names, e.g. `Alice,Bob` (optional; replaces generic `Speaker A/B` labels)
 - `WORD_TIMESTAMPS` — `true` to include per-word timestamps in JSON output (off by default; ~10-15% overhead)
 - `RELEASE_WHISPER_AFTER_JOB` — API server only. On by default: the Whisper model is freed after each job. `0` keeps it loaded until the server exits
+- `DIARIZATION_BATCH_SIZE` — Stage 2 batch size, a whole number of 1 or more (default: `16`). Missing or invalid values mean 16, with one log line. See below
+
+#### Stage 2 batch size
+
+How many audio windows pyannote's two models process at once. It decides most of how much memory Stage 2 needs. pyannote's `speaker-diarization-3.1` config uses 32. Measured on a 10-minute recording with 2 speakers (GTX 1650, 4 GB):
+
+| Batch size | Stage 2 peak process commit | Stage 2 time |
+|---|---|---|
+| 32 (pyannote's config) | 5,534 MB | 47–57 s |
+| **16 (default)** | 3,975 MB | 50 s |
+| 8 | 3,186 MB | 60–65 s |
+| 4 | 2,884 MB | 62 s |
+
+Every size produced identical segments. 16 saves about 1.5 GB at no cost in time. Below 16 the saving comes with slower embeddings. Sizes above 32 have not been measured, and the memory check then uses the figure for 32.
 
 ### Create local directories
 
@@ -298,7 +312,7 @@ Start the full stack in two terminals:
 
 Before starting it:
 - refuses to start if anything already listens on port 8010, and prints that process's PID, name and command line
-- prints free RAM and commit headroom (RAM + page file), and warns below 6 GB of commit. A full job peaks at about 5.4 GB, and Windows fails allocations on commit, not on physical RAM (see KNOWN-ISSUES.md)
+- prints free RAM and commit headroom (RAM + page file), and warns below 6 GB of commit. Windows fails allocations on commit, not on physical RAM (see KNOWN-ISSUES.md). The 6 GB floor, and the "~5.4 GB" in the script's warning, date from batch size 32: Stage 2 now peaks near 4 GB at the default 16. Stage 3 and a whole job have not been re-measured
 - uses the global Python 3.12 if present, and checks that it can import `uvicorn` and `fastapi`
 
 ```powershell
@@ -387,7 +401,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-275 tests across 10 modules. Covers: the Stage 2 memory preflight message and the commit-headroom log line, config loading, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+307 tests across 10 modules. Covers: the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -399,7 +413,7 @@ The following integration scenarios have been validated manually end-to-end:
   - Stage 3 dominates the runtime, at roughly 1.5 s per diarization segment, so runtime grows with the amount of speech, not only the duration.
   - Stage 5 with `claude-haiku-5-5`: 227,838-character transcript, report in 0:38.
   - Whisper model released after the job: VRAM free 3.16 of 4.00 GB, process commit 3.10 GB at job end.
-  - The commit-headroom preflight budget is about 5.4 GB plus 100 MB per audio hour (see [KNOWN-ISSUES.md](KNOWN-ISSUES.md) §1). Stage 2 still loads the whole waveform for the segmentation pass, so memory still grows with length. Recordings longer than 3h42m are untested.
+  - The commit-headroom preflight budgeted about 5.4 GB plus 100 MB per audio hour when this ran. At the default batch size 16 it is now about 4.0 GB plus the same per hour (see [KNOWN-ISSUES.md](KNOWN-ISSUES.md) §1). Stage 2 still loads the whole waveform for the segmentation pass, so memory still grows with length. Beyond 3h42m, only Stage 2 has been measured: a 4h24m recording at batch size 16 peaked at 4.3 GB of commit and took 18:35.
 - Stage 1 noise reduction producing clean WAV
 - Stage 2 diarization identifying 2 speakers
 - Stage 3 transcription in accurate and fast modes
@@ -429,12 +443,12 @@ The following API endpoints have been validated manually:
 Before Stage 2 starts, the pipeline estimates the memory the run needs and stops with this if it will not fit:
 
 ```
-not enough memory for Stage 2. This 162 minute recording needs roughly 3.2 GB more commit headroom and only 2.9 GB is available.
+not enough memory for Stage 2. This 162 minute recording needs roughly 2.0 GB more commit headroom and only 1.4 GB is available.
   - close other applications and retry, or
   - raise the Windows page file size, or
   - split the recording into shorter files.
-Estimated peak 5.5 GB (a measured 5.3 GB base for torch, CUDA and the pyannote models, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
-System commit limit 30.4 GB, currently free 2.9 GB.
+Estimated peak 4.3 GB (a measured 4.0 GB base for torch, CUDA and the pyannote models at batch size 16, plus 100 MB per hour of audio), of which 2.3 GB is already committed.
+System commit limit 30.4 GB, currently free 1.4 GB.
 The biggest memory users are listed in the server window.
 ```
 
@@ -447,7 +461,7 @@ The biggest memory users are listed in the server window.
 ...
 ```
 
-**It is about commit headroom, not RAM.** Commit is the memory Windows has promised to programs, backed by RAM or the page file. The commit limit is roughly RAM plus page file size, and Windows refuses allocations once it is reached, even while Task Manager still shows free RAM. A machine with 1 GB of RAM free can also have plenty of headroom. Task Manager → Performance → Memory → **Committed** shows used / limit. The API server logs `[job ...] Commit headroom: free X of Y GB` as each job starts.
+**It is about commit headroom, not RAM.** Commit is the memory Windows has promised to programs, backed by RAM or the page file. The commit limit is roughly RAM plus page file size, and Windows refuses allocations once it is reached, even while Task Manager still shows free RAM. A machine with 1 GB of RAM free can also have plenty of headroom. Task Manager → Performance → Memory → **Committed** shows used / limit. The API server logs `[job ...] Commit headroom: free X of Y GB; Stage 2 estimate ...` as each job starts.
 
 **What to close.** Start with the apps in that list. Each line adds up all of an app's processes, so close the whole app, not just one window. To see more than five:
 
@@ -455,7 +469,7 @@ The biggest memory users are listed in the server window.
 Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ App = $_.Name; CommitMB = [math]::Round(($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB) } } | Sort-Object CommitMB -Descending | Select-Object -First 10
 ```
 
-Then run the file again; the server does not need a restart. Some commit (drivers, GPU, shared memory) belongs to no process, so the list never adds up to the total. Splitting the recording helps little, since the estimate grows by only 100 MB per hour of audio.
+Then run the file again; the server does not need a restart. Some commit (drivers, GPU, shared memory) belongs to no process, so the list never adds up to the total. Splitting the recording helps little, since the estimate grows by only 100 MB per hour of audio. A smaller `DIARIZATION_BATCH_SIZE` does lower it (see "Stage 2 batch size"), at some cost in speed.
 
 **Fixed page file.** With "Automatically manage paging file size" (the default) Windows grows the page file on demand, and the check reads the limit as it is now. A large fixed size raises the limit up front:
 

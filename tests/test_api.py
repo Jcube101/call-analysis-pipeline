@@ -1632,15 +1632,27 @@ def test_whisper_release_error_is_logged_not_raised(client, monkeypatch, capsys,
 # Memory: commit headroom at job start, and the Stage 2 preflight error
 # ---------------------------------------------------------------------------
 
+def _pin_batch_size(monkeypatch, batch_size):
+    """Hold the setting through the job's reset to .env defaults."""
+    monkeypatch.setattr(_api.settings, "diarization_batch_size", batch_size)
+    monkeypatch.setitem(_api._default_settings, "diarization_batch_size", batch_size)
+
+
 def test_pipeline_logs_commit_headroom_once_at_job_start(client, monkeypatch, capsys):
+    from tests.test_diarize_reid import diarize as real_diarize  # no pyannote
+
     _stub_heavy_stages(monkeypatch, _outcome("ok"))
+    _pin_batch_size(monkeypatch, 8)
     monkeypatch.setattr(_api.diarize, "_commit_status_mb",
                         lambda: (3.25 * 1024, 30.42 * 1024), raising=False)
+    monkeypatch.setattr(_api.diarize, "stage2_estimate_note",
+                        real_diarize.stage2_estimate_note, raising=False)
     job_id, job = _run_job(client)
     try:
         assert job["status"] == "complete", job.get("error")
         out = capsys.readouterr().out
-        line = f"[job {job_id}] Commit headroom: free 3.2 of 30.4 GB"
+        line = (f"[job {job_id}] Commit headroom: free 3.2 of 30.4 GB; "
+                "Stage 2 estimate 3.2 GB plus 100 MB per audio hour (batch size 8)\n")
         assert out.count(f"[job {job_id}] Commit headroom:") == 1
         assert line in out
         assert out.index(line) < out.index(f"[job {job_id}] Pipeline complete")
@@ -1677,6 +1689,7 @@ def test_preflight_app_names_stay_on_the_server(client, monkeypatch, capsys, tmp
     ])
 
     _stub_heavy_stages(monkeypatch, _outcome("ok"))
+    _pin_batch_size(monkeypatch, 16)
     monkeypatch.setattr(_api.diarize, "run",
                         lambda *a, **k: real_diarize._check_memory_headroom(wav), raising=False)
     sent = []  # what would go out over a live socket
@@ -1685,7 +1698,7 @@ def test_preflight_app_names_stay_on_the_server(client, monkeypatch, capsys, tmp
     try:
         assert job["status"] == "error"
         message = job["error"]
-        assert "needs roughly 4.8 GB more commit headroom" in message
+        assert "needs roughly 3.5 GB more commit headroom" in message
         assert message.endswith(
             "System commit limit 16.0 GB, currently free 1.0 GB.\n"
             "The biggest memory users are listed in the server window."
