@@ -40,23 +40,51 @@ MAX_CLUSTERING_EMBEDDINGS = 1000
 # it makes Stage 2 repeatable.
 CLUSTERING_SUBSAMPLE_SEED = 0
 
-# Stage 2's peak commit, fitted from two measured points -- the 2 minute file
-# (5404 MB) and the 2h43m file (5670 MB), both with the clustering cap and with
-# audio read from disk rather than held resident.
+# Stage 2's peak commit is a base that depends on the batch size plus a small
+# term for recording length.
 #
-# The same fit before the disk-reading change gave 5396 MB + 443 MB/hour, which
-# is why these numbers are recalibrated rather than inherited: removing the
-# resident waveform and the MFCC pass's copy took the duration-dependent term
-# from ~443 to ~99 MB/hour. Peak is dominated by the embedding model and the
-# CUDA context, which do not scale with recording length at all.
+# The base is the measured peak plus about 3% (2026-12-24, 2 and 10 minute
+# files: 2884, 3186, 3976 and 5534 MB at batch 4, 8, 16 and 32). It follows
+# torch's GPU reservation, which counts against process commit. A batch size
+# between two entries takes the next one up; above 32, the 32 entry.
+#
+# The per-hour term was fitted at batch 32: 5404 MB at 2 minutes and 5670 MB on
+# the 2h43m file, both with the clustering cap and with audio read from disk.
+# Before the disk-reading change the same fit gave 443 MB/hour. It holds at
+# batch 16 but is too low at 4 on recordings of several hours, where the
+# segmentation pass sets the peak (KNOWN-ISSUES.md §1).
 #
 # The check below uses ullAvailPageFile, not ullAvailPhys. A MemoryError on
 # Windows is a failed *commit*, and the two are far apart here -- this machine
 # routinely sits at ~1 GB AvailPhys with ~8 GB of commit headroom, and the
 # three verification runs of the 2h43m file started at 0.81, 1.24 and 1.40 GB
 # AvailPhys and all completed. Gating on AvailPhys would reject runs that work.
-_STAGE2_BASE_MB = 5400
+_STAGE2_BASE_MB_BY_BATCH = ((4, 2950), (8, 3250), (16, 4100), (32, 5700))
 _STAGE2_PER_HOUR_MB = 100
+
+
+def _stage2_base_mb(batch_size: int) -> int:
+    for size, base_mb in _STAGE2_BASE_MB_BY_BATCH:
+        if batch_size <= size:
+            return base_mb
+    return _STAGE2_BASE_MB_BY_BATCH[-1][1]
+
+
+def stage2_estimate_note(batch_size: int) -> str:
+    """The preflight's estimate, for the API server's job-start headroom line."""
+    return (
+        f"Stage 2 estimate {_stage2_base_mb(batch_size) / 1024:.1f} GB plus "
+        f"{_STAGE2_PER_HOUR_MB} MB per audio hour (batch size {batch_size})"
+    )
+
+
+def _apply_batch_size(pipeline, batch_size: int) -> None:
+    """Set the batch size of both of the pipeline's models, before it runs.
+
+    The pretrained 3.1 config sets 32 for each. Both are read at call time.
+    """
+    pipeline.segmentation_batch_size = batch_size
+    pipeline.embedding_batch_size = batch_size
 
 
 def _commit_status_mb() -> Optional[tuple[float, float]]:
@@ -269,7 +297,7 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
     MemoryError from deep inside scipy or pyannote, after Stage 1 has already
     done its work.
 
-    _STAGE2_BASE_MB is a *peak total* for the process, and by the time this
+    The base estimate is a *peak total* for the process, and by the time this
     runs the process has already committed a good part of it (torch, the CUDA
     context, whatever Stage 1 left behind). Only the difference still has to
     come out of system headroom -- comparing the whole peak against headroom
@@ -287,7 +315,9 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
     except Exception:
         return  # unreadable file is Stage 2's problem to report, not this check's
 
-    peak = _STAGE2_BASE_MB + _STAGE2_PER_HOUR_MB * hours
+    batch_size = settings.diarization_batch_size
+    base = _stage2_base_mb(batch_size)
+    peak = base + _STAGE2_PER_HOUR_MB * hours
     already = _process_commit_mb() or 0.0
     needed = max(0.0, peak - already)
     if available < needed:
@@ -301,9 +331,9 @@ def _check_memory_headroom(clean_wav_path: str) -> None:
                 "  - raise the Windows page file size, or",
                 "  - split the recording into shorter files.",
                 f"Estimated peak {peak / 1024:.1f} GB (a measured "
-                f"{_STAGE2_BASE_MB / 1024:.1f} GB base for torch, CUDA and the "
-                f"pyannote models, plus {_STAGE2_PER_HOUR_MB} MB per hour of audio), "
-                f"of which {already / 1024:.1f} GB is already committed.",
+                f"{base / 1024:.1f} GB base for torch, CUDA and the pyannote models "
+                f"at batch size {batch_size}, plus {_STAGE2_PER_HOUR_MB} MB per hour "
+                f"of audio), of which {already / 1024:.1f} GB is already committed.",
                 f"System commit limit {limit / 1024:.1f} GB, currently free "
                 f"{available / 1024:.1f} GB.",
                 "The biggest memory users are listed in the server window.",
@@ -687,6 +717,8 @@ def run(
           {"start": float, "end": float, "speaker": "Speaker A", "label": "SPEAKER_00"}
     """
     settings.validate_for_diarization()
+    batch_size = settings.diarization_batch_size
+    print(f"[Stage 2] Batch size: {batch_size}", flush=True)
     _check_memory_headroom(clean_wav_path)
 
     monitor = _PhaseMonitor(progress)
@@ -696,6 +728,7 @@ def run(
     import huggingface_hub
     huggingface_hub.login(token=settings.huggingface_token)
     pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1")
+    _apply_batch_size(pipeline, batch_size)
 
     # Cap the embeddings fed to agglomerative clustering.
     #

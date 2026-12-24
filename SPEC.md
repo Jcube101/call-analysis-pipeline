@@ -134,6 +134,7 @@ Can be skipped with `--skip-preprocess` when a clean WAV already exists.
 | Audio input | Clean WAV **file path** — pyannote reads it through torchaudio's soundfile backend, so `Audio.crop()` seeks each window from disk (see CLAUDE.md, "Audio input to pyannote") |
 | Speaker count | Passed as `num_speakers` int (or `None` for auto-detection) |
 | GPU acceleration | Used automatically if `torch.cuda.is_available()` |
+| Batch size | `DIARIZATION_BATCH_SIZE` (default 16) sets both the segmentation and embedding batch sizes after load; the 3.1 config says 32, which peaks ~1.5 GB higher for the same output and speed |
 | Clustering cap | `max_num_embeddings = 1000` (`MAX_CLUSTERING_EMBEDDINGS`); the 3.1 config disables it, which made clustering O(N²) in memory on long files (KNOWN-ISSUES.md §1) |
 | Seeded subsample | Above the cap pyannote subsamples with an unseeded `random.shuffle()`; `random` is seeded with `CLUSTERING_SUBSAMPLE_SEED` around the call (state saved and restored) so repeat runs give identical segments |
 | Output unwrapping | pyannote 3.x returns `DiarizeOutput`; `exclusive_speaker_diarization` attribute is the `Annotation` used for iteration |
@@ -245,6 +246,7 @@ Supports both Anthropic Claude (`claude-*` models) and Google Gemini (`gemini-*`
 | `speaker_names` | `SPEAKER_NAMES` | `--speaker-names` | `[]` (generic) |
 | `word_timestamps` | `WORD_TIMESTAMPS` | `--word-timestamps` | `False` |
 | `release_whisper_after_job` | `RELEASE_WHISPER_AFTER_JOB` | — (API server only) | `True` |
+| `diarization_batch_size` | `DIARIZATION_BATCH_SIZE` | — | `16` |
 
 ---
 

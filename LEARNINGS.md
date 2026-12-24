@@ -645,3 +645,38 @@ On the report prompt, `claude-haiku-5-5` returned `[thinking, text]`; a trivial 
 
 **The alias was removed later the same day**, once the frontend was confirmed to send `analysis_model`. `gemini_model` is no longer a declared field and the `/status` mirror is gone. `_select_analysis_model()` still looks for it in the parsed form, so a stale client is not rejected: its value is ignored (default model unless `analysis_model` is also sent) and one line is printed, `[models] Ignored removed field 'gemini_model'; send 'analysis_model'`.
 
+---
+
+## 24. Stage 2's peak commit follows the batch size (2026-12-24)
+
+**Problem:** Stage 2 peaked at ~5.5 GB of process commit, most of what the memory preflight had to find.
+
+**Cause:** the pretrained 3.1 config sets `segmentation_batch_size` and `embedding_batch_size` to 32 (the constructor default is 1). At 32 torch reserves 2.97 GB of GPU memory, and on Windows that counts against process commit. On the 2 and 10 minute files, peak commit minus peak torch reservation was 2.55–2.58 GB at every setting, so the batch size cannot take the peak below about 2.5 GB (2.88 GB on the 4h24m file, where length adds to it).
+
+**Fix:** `DIARIZATION_BATCH_SIZE`, default 16. Both values are read at call time, so they can be set after the pipeline loads (`segmentation_batch_size` is a property writing to the inner `Inference`; `embedding_batch_size` is a plain attribute).
+
+**Results** (standalone Stage 2, GTX 1650 4 GB, one process per run, times in seconds; "vs 32" compares total time with the mean of the 32 runs on the same file):
+
+| File | Batch size | Peak commit MB | GPU reserved MB | Segmentation | Embeddings | Total | vs 32 |
+|---|---|---|---|---|---|---|---|
+| 2 min | 32 (2 runs) | 5530 / 5534 | 2972 | 2.0 / 2.4 | 9.0 / 9.4 | 21.2 / 22.9 | — |
+| 2 min | 16 | 3976 | 1424 | 1.5 | 9.5 | 18.4 | -17% |
+| 2 min | 16 + `empty_cache` | 3965 | 1408 | 1.1 | 8.5 | 18.7 | -15% |
+| 2 min | 8 | 3156 | 606 | 1.3 | 9.2 | 17.2 | -22% |
+| 2 min | 4 | 2884 | 320 | 1.7 | 9.6 | 19.7 | -11% |
+| 2 min | 4 + `empty_cache` | 2863 | 294 | 1.4 | 10.0 | 20.7 | -6% |
+| 10 min | 32 (3 runs) | 5531–5534 | 2972 | 2.7 / 5.7 / 2.7 | 37.6 / 40.8 / 36.3 | 50.5 / 56.5 / 46.6 | — |
+| 10 min | 16 (2 runs) | 3972 / 3975 | 1422 | 3.0 / 3.1 | 37.3 / 37.8 | 49.5 / 50.4 | -3% / -2% |
+| 10 min | 16 + `empty_cache` | 3964 | 1406 | 3.1 | 37.6 | 49.4 | -4% |
+| 10 min | 8 (2 runs) | 3184 / 3186 | 604 | 4.3 / 3.5 | 47.0 / 46.8 | 65.2 / 59.6 | +27% / +16% |
+| 10 min | 4 | 2884 | 320 | 4.2 | 47.5 | 62.3 | +22% |
+| 10 min | 4 + `empty_cache` | 2862 | 294 | 5.3 | 62.2 | 80.7 | +58% |
+
+Every run produced segments identical to the 32 run on the same file (2 speakers). With the speaker count on auto, 32 and 16 were also identical on the 10-minute file (394 segments, 3 speakers, both). A 4h24m recording at 16 peaked at 4305 MB and took 18:35.
+
+**What to take from it:**
+- **Batch 8 and 4 cost more time on 10 minutes: 16–27% at 8 (two runs), 22% at 4 (one run).** Batch 4 with an extra `empty_cache()` measured 58% more, also a single run.
+- **The 2-minute file hides the cost.** Embedding time there is flat (8.5–10 s) at every size, so judge speed on 10 minutes or more.
+- **`empty_cache()` between segmentation and embeddings saves 8–21 MB** and is not used.
+- **Total time is noisy.** The three 10-minute runs at 32 spread over 10 s; embedding time separates settings better.
+

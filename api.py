@@ -540,6 +540,12 @@ def _log_commit_headroom(job_id: str) -> None:
         line = f"free {free / 1024:.1f} of {limit / 1024:.1f} GB"
     except Exception:
         line = "n/a"  # not Windows, or the query failed
+    try:
+        # .env only, not a per-job parameter, so it is current before the job's
+        # settings are applied.
+        line += f"; {diarize.stage2_estimate_note(settings.diarization_batch_size)}"
+    except Exception:
+        pass  # the estimate is extra; it must not cost the line or the job
     print(f"[job {job_id}] Commit headroom: {line}", flush=True)
 
 

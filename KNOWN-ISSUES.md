@@ -98,6 +98,14 @@ previously failed. Output is equivalent, not merely similar: frame agreement
 across the audio change is 99.88-99.94%, against 99.92-99.97% between repeat runs
 of the *same* build — the residual is pyannote's own run-to-run nondeterminism.
 
+### Third reduction: batch size 16 (2026-12-24)
+
+The 3.1 config runs both models at batch size 32, which made torch reserve
+2.97 GB of GPU memory, and on Windows that reservation counts against process
+commit. `DIARIZATION_BATCH_SIZE` (default 16) took peak commit on the reference
+files from 5.53 to 3.97 GB with identical segments and no loss of speed. The
+figures above this section were all measured at 32. Full table: LEARNINGS.md §24.
+
 ### Remaining safety net: the memory preflight
 
 `_check_memory_headroom()` runs before Stage 2 and fails immediately with a clear
@@ -114,10 +122,33 @@ Two things about it are easy to get wrong, and both were, before measurement:
   leftovers are already committed. Comparing the whole peak against headroom
   rejected the 2h43m file that completes 3 out of 3.
 
-Budget is fitted from two measured peaks — 5404 MB at 2 minutes, 5670 MB at
-2h43m — giving **5400 MB + 100 MB per hour**, which predicts both within 1 MB.
-Before the audio change the same fit gave 5396 MB + 443 MB/hour; recalibrate
-these constants if Stage 2's memory profile changes again.
+The budget is a base that follows the batch size, **plus 100 MB per hour of
+audio**. The base is the measured peak plus about 3%:
+
+| batch size | measured peak | base used |
+|---|---|---|
+| 4 | 2884 MB | 2950 MB |
+| 8 | 3186 MB | 3250 MB |
+| 16 | 3976 MB | 4100 MB |
+| 32 | 5534 MB | 5700 MB |
+
+A size between two rows takes the next one up; above 32 it takes the 32 row,
+which has not been measured there. The per-hour term was fitted at batch 32
+(5404 MB at 2 minutes, 5670 MB at 2h43m; before the audio change the same fit
+gave 443 MB/hour). It holds at batch 16: a 4h24m recording peaked at **4305 MB
+against a budget of 4541 MB**, about 75-80 MB per hour above the short files.
+Recalibrate these constants if Stage 2's memory profile changes again.
+
+**It does not hold at batch 4.** Segmentation loads the whole recording, so its
+own peak grows by about 250 MB per hour; at 16 and 32 the higher embedding peak
+hides this. Runs on the 4h24m file stopped 60 batches into embeddings had
+already reached **3536 MB at batch 4 (budget 3391 MB)**, so the preflight asks
+for at least 145 MB too little there, and 3650 MB at batch 8 (budget 3691 MB,
+full run not measured). Left as is: the default is unaffected, and the cost is
+the old failure (a `MemoryError` mid-run) in a narrow band of free commit.
+
+`start_server.ps1` still warns below 6 GB of commit and says a job peaks at
+~5.4 GB. Both date from batch size 32; a whole job has not been re-measured.
 
 ### When the preflight fails: "not enough memory for Stage 2"
 
@@ -128,7 +159,8 @@ window. It reaches the browser (the WebSocket `error` message, `/status`,
 holding the most commit are printed to the **server window** (and the `-LogFile`
 log) just before it, processes grouped by image name, this process excluded, as
 in `msedge: 2.6 GB (22 processes)`. The API server also logs
-`[job ...] Commit headroom: free X of Y GB` at the start of every pipeline job.
+`[job ...] Commit headroom: free X of Y GB; Stage 2 estimate ...` at the start
+of every pipeline job.
 What to close and how to set a fixed page file: README, "Troubleshooting".
 
 - **Keep names out of the error.**

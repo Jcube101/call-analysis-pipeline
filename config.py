@@ -16,6 +16,38 @@ load_dotenv()
 
 VALID_CONTEXTS = {"friend", "work", "interview", "work_interview", "user_interview", "date", "public_interview"}
 VALID_TRANSCRIPTION_MODES = {"fast", "accurate"}
+DEFAULT_DIARIZATION_BATCH_SIZE = 16
+
+# Lines already printed. api.py builds Settings() twice (at import and again when
+# the server starts), and one problem should give one log line.
+_printed_once: set = set()
+
+
+def _print_once(line: str) -> None:
+    if line not in _printed_once:
+        _printed_once.add(line)
+        print(line)
+
+
+def _parse_diarization_batch_size(raw: str) -> int:
+    """DIARIZATION_BATCH_SIZE as a whole number of 1 or more, else the default."""
+    if not raw.strip():
+        _print_once(
+            f"[config] DIARIZATION_BATCH_SIZE is not set; using {DEFAULT_DIARIZATION_BATCH_SIZE}."
+        )
+        return DEFAULT_DIARIZATION_BATCH_SIZE
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        # ascii(): a piped cp1252 stdout cannot encode every character.
+        _print_once(
+            f"[config] Warning: DIARIZATION_BATCH_SIZE {ascii(raw)} is not a whole "
+            f"number of 1 or more; using {DEFAULT_DIARIZATION_BATCH_SIZE}."
+        )
+        return DEFAULT_DIARIZATION_BATCH_SIZE
+    return value
 
 
 @dataclass
@@ -30,6 +62,11 @@ class Settings:
 
     # Speaker count — None means let pyannote auto-detect
     num_speakers: Optional[int] = field(default=None)
+
+    # Stage 2 batch size, for both the segmentation and the embedding model.
+    # Read from DIARIZATION_BATCH_SIZE; an int once __post_init__ has run.
+    # pyannote's config says 32; 16 peaks about 1.5 GB lower at the same speed.
+    diarization_batch_size: Optional[int] = field(default=None)
 
     # Whisper model size — "tiny", "base", "small", "medium", "large"
     whisper_model: str = field(default_factory=lambda: os.getenv("WHISPER_MODEL", "medium"))
@@ -71,6 +108,11 @@ class Settings:
             if raw.isdigit() and int(raw) > 0:
                 self.num_speakers = int(raw)
             # else: leave as None for auto-detection
+
+        if self.diarization_batch_size is None:
+            self.diarization_batch_size = _parse_diarization_batch_size(
+                os.getenv("DIARIZATION_BATCH_SIZE", "")
+            )
 
         # Normalise and validate context
         self.context = self.context.strip().lower()
