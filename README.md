@@ -150,6 +150,8 @@ How many audio windows pyannote's two models process at once. It decides most of
 
 Every size produced identical segments. 16 saves about 1.5 GB at no cost in time. Below 16 the saving comes with slower embeddings. Sizes above 32 have not been measured, and the memory check then uses the figure for 32.
 
+On recordings of several hours the smaller sizes need more than the memory check expects, because the segmentation pass grows with length. On a 4h24m recording, batch 4 went over the check's estimate (at least 3,536 MB against 3,391) and batch 8 came close to it (at least 3,650 MB against 3,691); both figures are from runs stopped early. 16 stayed within it.
+
 ### Create local directories
 
 ```bash

@@ -139,6 +139,14 @@ gave 443 MB/hour). It holds at batch 16: a 4h24m recording peaked at **4305 MB
 against a budget of 4541 MB**, about 75-80 MB per hour above the short files.
 Recalibrate these constants if Stage 2's memory profile changes again.
 
+**It does not hold at batch 4.** Segmentation loads the whole recording, so its
+own peak grows by about 250 MB per hour; at 16 and 32 the higher embedding peak
+hides this. Runs on the 4h24m file stopped 60 batches into embeddings had
+already reached **3536 MB at batch 4 (budget 3391 MB)**, so the preflight asks
+for at least 145 MB too little there, and 3650 MB at batch 8 (budget 3691 MB,
+full run not measured). Left as is: the default is unaffected, and the cost is
+the old failure (a `MemoryError` mid-run) in a narrow band of free commit.
+
 `start_server.ps1` still warns below 6 GB of commit and says a job peaks at
 ~5.4 GB. Both date from batch size 32; a whole job has not been re-measured.
 

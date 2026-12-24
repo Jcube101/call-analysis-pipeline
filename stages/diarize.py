@@ -50,7 +50,9 @@ CLUSTERING_SUBSAMPLE_SEED = 0
 #
 # The per-hour term was fitted at batch 32: 5404 MB at 2 minutes and 5670 MB on
 # the 2h43m file, both with the clustering cap and with audio read from disk.
-# Before the disk-reading change the same fit gave 443 MB/hour.
+# Before the disk-reading change the same fit gave 443 MB/hour. It holds at
+# batch 16 but is too low at 4 on recordings of several hours, where the
+# segmentation pass sets the peak (KNOWN-ISSUES.md §1).
 #
 # The check below uses ullAvailPageFile, not ullAvailPhys. A MemoryError on
 # Windows is a failed *commit*, and the two are far apart here -- this machine
