@@ -1,5 +1,15 @@
+import os
+
 import pytest
 import json
+
+# Dummy secrets, so tests never hold the real keys from .env: a failing assert or
+# monkeypatch call can print whatever a test holds. These are set before anything
+# imports config, whose load_dotenv() leaves already-set variables alone. Plain
+# assignment rather than setdefault, so keys exported in the shell are replaced.
+os.environ["HUGGINGFACE_TOKEN"] = "dummy-huggingface-token"
+os.environ["GEMINI_API_KEY"] = "dummy-gemini-key"
+os.environ["ANTHROPIC_API_KEY"] = "dummy-anthropic-key"
 
 
 @pytest.fixture
