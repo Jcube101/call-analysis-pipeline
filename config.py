@@ -52,10 +52,17 @@ def _parse_diarization_batch_size(raw: str) -> int:
 
 @dataclass
 class Settings:
-    # Secrets
-    huggingface_token: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TOKEN", ""))
-    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", ""))
-    anthropic_api_key: str = field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", ""))
+    # Secrets. repr=False because the repr ends up in error messages and test
+    # output. It does not cover __dict__, vars() or dataclasses.asdict().
+    huggingface_token: str = field(
+        default_factory=lambda: os.getenv("HUGGINGFACE_TOKEN", ""), repr=False
+    )
+    gemini_api_key: str = field(
+        default_factory=lambda: os.getenv("GEMINI_API_KEY", ""), repr=False
+    )
+    anthropic_api_key: str = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", ""), repr=False
+    )
 
     # Conversation metadata
     context: str = field(default_factory=lambda: os.getenv("CONVERSATION_CONTEXT", "friend"))

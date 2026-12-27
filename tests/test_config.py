@@ -79,6 +79,19 @@ def test_override_invalid_num_speakers_raises():
         s.override(num_speakers=0)
 
 
+@pytest.mark.parametrize("env_var, attr", [
+    ("HUGGINGFACE_TOKEN", "huggingface_token"),
+    ("GEMINI_API_KEY", "gemini_api_key"),
+    ("ANTHROPIC_API_KEY", "anthropic_api_key"),
+])
+def test_repr_contains_no_secret_values(monkeypatch, env_var, attr):
+    """The repr ends up in error messages and test output, so it must not carry keys."""
+    monkeypatch.setenv(env_var, "sentinel-secret-value")
+    s = Settings()
+    assert getattr(s, attr) == "sentinel-secret-value"
+    assert "sentinel-secret-value" not in repr(s)
+
+
 def test_validate_for_report_raises_without_gemini_key(monkeypatch):
     """validate_for_report() raises EnvironmentError if GEMINI_API_KEY not set for gemini model."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
