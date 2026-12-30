@@ -316,12 +316,18 @@ Before starting it:
 - refuses to start if anything already listens on port 8010, and prints that process's PID, name and command line
 - prints free RAM and commit headroom (RAM + page file), and warns below 6 GB of commit. Windows fails allocations on commit, not on physical RAM (see KNOWN-ISSUES.md). The 6 GB floor, and the "~5.4 GB" in the script's warning, date from batch size 32: Stage 2 now peaks near 4 GB at the default 16. Stage 3 and a whole job have not been re-measured
 - uses the global Python 3.12 if present, and checks that it can import `uvicorn` and `fastapi`
+- prints a **memory report**: physical RAM (total and available), commit (limit and free), the size of Windows' `Memory Compression` process if there is one, and the 8 apps holding the most private memory (commit), grouped by name with their process count and RAM in use. Windows keeps compressed pages from other apps in `Memory Compression`, so closing apps frees it indirectly. The report is only information: if it fails, one line says so and the server still starts
+
+**The pause.** In an interactive window with less than 2 GB of RAM available, or less than 6 GB of commit free, the script then prints `Close apps you don't need, then press Enter to start (Ctrl+C to cancel)` and waits. It does not wait when input is redirected, under `powershell -NonInteractive`, with `-NoPause`, or if the report failed. Pass `-NoPause` for any scripted or scheduled start that opens its own window: that window counts as interactive, so it would sit waiting. `-Stop` neither reports nor waits.
 
 ```powershell
 .\start_server.ps1            # visible window, no log file
-.\start_server.ps1 -LogFile   # also append output to output\server_8010.log (UTF-8)
+.\start_server.ps1 -LogFile   # also append output and the report to output\server_8010.log (UTF-8)
+.\start_server.ps1 -NoPause   # never wait for Enter after the memory report
 .\start_server.ps1 -Stop      # stop the server on 8010, only if it is this project's uvicorn
 ```
+
+With `-LogFile` the report, app names included, is written to the log when the server starts. Cancelling at the pause writes nothing.
 
 `-Stop` refuses any process whose command line does not show `uvicorn ... api:app --port 8010`, including a server started with `python api.py`. Stop that one with Ctrl+C in its window.
 
