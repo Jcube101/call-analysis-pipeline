@@ -236,7 +236,7 @@ def main() -> None:
         warnings = export.clean_warnings(json_meta.get("warnings"))
 
         # Apply context/num-speakers from JSON metadata, then CLI overrides
-        json_context = json_meta.get("context", "friend")
+        json_context = json_meta.get("context")
         json_num_speakers = json_meta.get("num_speakers")
         json_source_file = json_meta.get("source_file", os.path.basename(args.from_json))
 

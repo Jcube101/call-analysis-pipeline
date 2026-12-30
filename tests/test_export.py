@@ -262,6 +262,13 @@ def test_write_relabelled_adds_relabelled_at(
     assert "relabelled_at" in data["metadata"]
 
 
+def test_run_without_a_context_writes_date(tmp_output_dir, sample_segments):
+    _, json_path = run(segments=sample_segments, source_file="call.mp3",
+                       output_dir=tmp_output_dir)
+    with open(json_path, encoding="utf-8") as f:
+        assert json.load(f)["metadata"]["context"] == "date"
+
+
 # ---------------------------------------------------------------------------
 # API key leak prevention — exported files
 # ---------------------------------------------------------------------------

@@ -128,7 +128,7 @@ Edit `.env` and fill in:
 - `GEMINI_API_KEY` — required for `--report` with Gemini models. Get a free key at https://aistudio.google.com/app/apikey
 - Supported models (selectable via the web UI, the `analysis_model` API parameter, or `--report-model` on the CLI): `claude-haiku-5-5` (default, fast and cost-effective), `claude-sonnet-5-5` (deeper analysis), `gemini-3.8-flash` (reliable for long transcripts), `gemini-4-argon` (deeper analysis). The list lives in `models.py`. Old IDs from earlier versions are remapped to their successors.
 - **Removed (2026-10-14):** the old API field `gemini_model` (renamed `analysis_model`, since it carries Claude and Gemini models) is no longer read. A request that still sends it is not rejected: the value is ignored, the default model is used unless `analysis_model` is also sent, and the server prints `[models] Ignored removed field 'gemini_model'; send 'analysis_model'`.
-- `CONVERSATION_CONTEXT` — `friend`, `work`, `work_interview`, `user_interview`, `public_interview`, or `date`
+- `CONVERSATION_CONTEXT` — `friend`, `work`, `work_interview`, `user_interview`, `public_interview`, or `date` (default: `date`)
 - `NUM_SPEAKERS` — integer (e.g. `2`) or leave blank for auto-detection
 - `TRANSCRIPTION_MODE` — `accurate` (default) or `fast`
 - `WHISPER_LANGUAGE` — BCP-47 language code, e.g. `en`, `fr`, `es` (default: `en`)
@@ -410,7 +410,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-328 tests across 11 modules. Covers: that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+337 tests across 11 modules. Covers: the default conversation context (`date`) and what a job with no context or an invalid one gets, that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -536,7 +536,7 @@ call-analysis-pipeline/
 ├── tools/
 │   ├── merge_transcripts.py  # Merge part 1 + part 2 transcript JSONs
 │   └── swap_speakers.py      # Swap two speaker labels in a transcript JSON
-├── tests/                # pytest unit tests (328)
+├── tests/                # pytest unit tests (337)
 ├── prompts/
 │   ├── friend.md              # Analysis prompt for friend conversations
 │   ├── work.md                # Analysis prompt for work conversations

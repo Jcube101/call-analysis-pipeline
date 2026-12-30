@@ -240,7 +240,7 @@ Supports both Anthropic Claude (`claude-*` models) and Google Gemini (`gemini-*`
 | `huggingface_token` | `HUGGINGFACE_TOKEN` | — | `""` |
 | `anthropic_api_key` | `ANTHROPIC_API_KEY` | — | `""` |
 | `gemini_api_key` | `GEMINI_API_KEY` | — | `""` |
-| `context` | `CONVERSATION_CONTEXT` | `--context` | `"friend"` |
+| `context` | `CONVERSATION_CONTEXT` | `--context` | `"date"` |
 | `num_speakers` | `NUM_SPEAKERS` | `--num-speakers` | `None` (auto) |
 | `whisper_model` | `WHISPER_MODEL` | `--whisper-model` | `"medium"` |
 | `transcription_mode` | `TRANSCRIPTION_MODE` | `--transcription-mode` | `"accurate"` |

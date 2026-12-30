@@ -551,7 +551,7 @@ This keeps backward compatibility for the pipeline internals without exposing th
 
 ### Add an ALLOWED_CONTEXTS list in api.py — don't delegate validation to config
 
-`config.py`'s `settings.override()` raises `ValueError` on invalid context. That exception propagates into the background pipeline thread and surfaces as a job error to the user. Better to validate at the API boundary and silently default to `"friend"` before the job is even queued:
+`config.py`'s `settings.override()` raises `ValueError` on invalid context. That exception propagates into the background pipeline thread and surfaces as a job error to the user. Better to validate at the API boundary and silently fall back to `DEFAULT_CONTEXT` (`"date"`) before the job is even queued:
 
 ```python
 ALLOWED_CONTEXTS = [
@@ -565,7 +565,7 @@ ALLOWED_CONTEXTS = [
 
 # In each endpoint, right after model validation:
 if context is not None and context not in ALLOWED_CONTEXTS:
-    context = "friend"
+    context = DEFAULT_CONTEXT
 ```
 
 This mirrors the pattern used for the model allowlist (then `ALLOWED_GEMINI_MODELS`, now `ALLOWED_MODELS` in `models.py`). The list also replaces the `VALID_CONTEXTS` import from `config.py` in `api.py` — the API layer owns its own validation; `config.py` owns the pipeline-level set.

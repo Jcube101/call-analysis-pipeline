@@ -34,6 +34,8 @@ import os
 from datetime import datetime
 from typing import Optional
 
+from config import DEFAULT_CONTEXT
+
 
 def _format_timestamp(seconds: float) -> str:
     """Convert fractional seconds → [HH:MM:SS] display string."""
@@ -62,7 +64,7 @@ def run(
     segments: list[dict],
     source_file: str,
     output_dir: str,
-    context: str = "friend",
+    context: str = DEFAULT_CONTEXT,
     num_speakers: Optional[int] = None,
     speaker_names: Optional[list] = None,
     job_id: Optional[str] = None,
