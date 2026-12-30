@@ -225,6 +225,7 @@ Supports both Anthropic Claude (`claude-*` models) and Google Gemini (`gemini-*`
 | Terminal preview | First 20 lines of the report are printed after Stage 5 completes |
 | Fallback | Claude models fall back to `claude-haiku-5-5` on failure; Gemini models fall back to `gemini-helium` on 503 |
 | Truncation | A response stopped by the output token limit raises an error rather than writing a truncated report |
+| Refused or empty | A Claude `refusal`, a Gemini safety-type finish or blocked prompt, empty text, or a report with none of the prompt's sections is never saved. It is retried once on `claude-haiku-5-5`, per call, so chunks and synthesis are covered. Success adds a warning; failure raises `ReportUnavailable` and writes no file |
 | Warnings | `run(warnings=...)` adds `Warning:` lines to the metadata block the model sees and `**Warning:** ...` lines to the report header after `**Generated:**`; with no warnings both are unchanged. `--from-json` and `/report-from-json` take them from the uploaded file's `metadata.warnings` |
 
 **Prompt customisation:** Edit `prompts/<context>.md` to change what the LLM focuses on for each conversation type. The six built-in contexts are `friend`, `work`, `work_interview`, `user_interview`, `public_interview`, and `date`. Each prompt defines specific output sections and includes the same "Identifying speakers" block — pyannote's automatic diarisation can flip speaker labels on long recordings, so prompts tell the model to treat who-is-who context hints as ground truth, otherwise to identify speakers from what they say rather than from the labels, to attribute weakly evidenced lines to "one of them", to make no talk-share claims when labels are unreliable, and to state its identification confidence once at the top of the report.
@@ -352,7 +353,7 @@ Download endpoints serve files directly from disk without checking job status �
 1. User uploads audio at job-joseph.com/projects/call-analysis
 2. Frontend POSTs to `/analyse` with `generate_report=true` (if selected) → `job_id` returned
 3. Frontend opens `WS /ws/{job_id}` → receives progress messages per stage
-4. Pipeline completes → `{"type": "complete", "transcript": [...], "report": "...", "metadata": {...}, "warnings": [...]}` sent (`warnings` is empty for a clean run)
+4. Pipeline completes → `{"type": "complete", "transcript": [...], "report": "...", "report_error": null, "metadata": {...}, "warnings": [...]}` sent (`warnings` is empty for a clean run; when no report could be produced, `report` is `null` and `report_error` says why)
 5. Frontend displays transcript + rendered report; download buttons call `/download/{job_id}/{type}`
 6. If WS drops (ngrok timeout), frontend calls `GET /reconnect/{job_id}` → full state recovered
 

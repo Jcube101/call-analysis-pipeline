@@ -500,3 +500,341 @@ def test_identifying_speakers_block_is_identical_in_every_prompt():
     assert on_disk == sorted(_PROMPT_CONTEXTS)
     blocks = {c: _speaker_block(_load_prompt(c, _PROMPTS_DIR)) for c in _PROMPT_CONTEXTS}
     assert len(set(blocks.values())) == 1, "Identifying speakers block differs between prompt files"
+
+
+# ---------------------------------------------------------------------------
+# Refused or empty results -- mocked at the SDK, so the real detection runs
+# ---------------------------------------------------------------------------
+
+_SECTION_PROMPT = (
+    "Instructions.\n\n"
+    "Produce a structured Markdown report with the following sections, in this order:\n\n"
+    "## Overall Vibe\nThe feel of it.\n\n"
+    "## Conversation Balance\nWho talked.\n"
+)
+_GOOD = "## Overall Vibe\nWarm.\n\n## Conversation Balance\nEven."
+_HAIKU = "claude-haiku-5-5"
+_SONNET = "claude-sonnet-5-6"
+
+
+def _claude_text(text, stop_reason="end_turn"):
+    return _claude_message([_block("text", text)], stop_reason=stop_reason)
+
+
+def _refusal(partial=""):
+    blocks = [_block("text", partial)] if partial else []
+    return _claude_message(blocks, stop_reason="refusal")
+
+
+def _fake_claude(monkeypatch, *responses):
+    """messages.create returns (or raises) these in order. Returns the request log."""
+    queue, requests = list(responses), []
+
+    def create(**kwargs):
+        requests.append(kwargs)
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    client = MagicMock()
+    client.messages.create.side_effect = create
+    monkeypatch.setattr("anthropic.Anthropic", lambda **kwargs: client)
+    return requests
+
+
+def _fake_gemini(monkeypatch, *responses):
+    """generate_content returns these in order. Returns the models asked."""
+    queue, models = list(responses), []
+
+    def generate_content(**kwargs):
+        models.append(kwargs["model"])
+        return queue.pop(0)
+
+    genai = MagicMock()
+    genai.Client.return_value.models.generate_content.side_effect = generate_content
+    monkeypatch.setattr(report, "_genai", genai)
+    return models
+
+
+def _gemini(text=None, finish="STOP", block_reason=None):
+    """A real SDK response object. text=None gives a candidate with no content."""
+    from google.genai import types
+
+    if block_reason:
+        return types.GenerateContentResponse(
+            candidates=[],
+            prompt_feedback=types.GenerateContentResponsePromptFeedback(
+                block_reason=block_reason
+            ),
+        )
+    content = None if text is None else types.Content(parts=[types.Part(text=text)])
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=content, finish_reason=finish)]
+    )
+
+
+def _run_checked(tmp_path, segments, model=_SONNET, notes=None, **overrides):
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir(exist_ok=True)
+    (prompts_dir / "friend.md").write_text(_SECTION_PROMPT, encoding="utf-8")
+    kwargs = dict(
+        segments=segments, source_file="call.mp3", output_dir=str(tmp_path),
+        context="friend", num_speakers=2, audio_duration=15.8,
+        speaker_counts={"Speaker A": 2, "Speaker B": 1},
+        prompts_dir=str(prompts_dir), analysis_model=model,
+        anthropic_api_key="fake-key", gemini_api_key="fake-key",
+        on_warning=notes.append if notes is not None else None,
+    )
+    kwargs.update(overrides)
+    return report.run(**kwargs)
+
+
+def _saved_reports(tmp_path):
+    return [f for f in os.listdir(tmp_path) if f.endswith("_report.md")]
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _fell_back(model, reason):
+    return (f"Report model {model} declined or returned nothing ({reason}); "
+            f"fell back to {_HAIKU}.")
+
+
+def test_claude_refusal_falls_back_to_haiku(tmp_path, sample_segments, monkeypatch):
+    requests = _fake_claude(
+        monkeypatch, _refusal("PARTIAL ## Overall Vibe"), _claude_text(_GOOD)
+    )
+    notes = []
+    content = _read(_run_checked(tmp_path, sample_segments, notes=notes))
+
+    assert [r["model"] for r in requests] == [_SONNET, _HAIKU]
+    expected = _fell_back(_SONNET, "refusal")
+    assert notes == [expected]
+    assert f"**Model:** {_HAIKU}  " in content
+    assert f"**Warning:** {expected}  " in content
+    assert _GOOD in content
+    assert "PARTIAL" not in content
+    # The retry gets the same request: the warning is not fed back to the model.
+    assert requests[1]["messages"] == requests[0]["messages"]
+    assert requests[1]["system"] == requests[0]["system"]
+
+
+def test_claude_refusal_reason_names_the_category(tmp_path, sample_segments, monkeypatch):
+    refused = _refusal()
+    refused.stop_details.category = "general_harms"
+    _fake_claude(monkeypatch, refused, _claude_text(_GOOD))
+    notes = []
+    _run_checked(tmp_path, sample_segments, notes=notes)
+    assert notes == [_fell_back(_SONNET, "refusal, category general_harms")]
+
+
+@pytest.mark.parametrize("blocks,stop_reason", [
+    ([], "end_turn"),
+    ([_block("thinking")], "end_turn"),
+    ([_block("text", "  \n\t")], "end_turn"),
+    ([_block("thinking")], "max_tokens"),
+])
+def test_claude_empty_text_falls_back(tmp_path, sample_segments, monkeypatch, blocks, stop_reason):
+    _fake_claude(monkeypatch, _claude_message(blocks, stop_reason), _claude_text(_GOOD))
+    notes = []
+    content = _read(_run_checked(tmp_path, sample_segments, notes=notes))
+    assert notes == [_fell_back(_SONNET, f"empty response, stop_reason {stop_reason}")]
+    assert _GOOD in content
+
+
+def test_report_with_no_expected_section_falls_back(tmp_path, sample_segments, monkeypatch):
+    """A refusal written as ordinary text ends normally; the sections give it away."""
+    text = (
+        "**Speaker identification confidence:** Low\n\n"
+        "I can't help with analysing the overall vibe of this one."
+    )
+    _fake_claude(monkeypatch, _claude_text(text), _claude_text(_GOOD))
+    notes = []
+    _run_checked(tmp_path, sample_segments, notes=notes)
+    assert notes == [_fell_back(_SONNET, "none of the expected report sections")]
+
+
+@pytest.mark.parametrize("text", [
+    "## Overall Vibe\nOnly one of them.",
+    "### 2. Conversation balance:\nNumbered, lower case, colon.",
+    "**Overall Vibe**\nBold instead of a heading.",
+    "Conversation Balance\n---\nUnderlined heading.",
+])
+def test_one_expected_section_in_any_heading_style_is_enough(tmp_path, sample_segments, monkeypatch, text):
+    requests = _fake_claude(monkeypatch, _claude_text(text))
+    notes = []
+    _run_checked(tmp_path, sample_segments, notes=notes)
+    assert len(requests) == 1 and notes == []
+
+
+@pytest.mark.parametrize("prompt", [
+    "Just describe the call.",
+    "## Rules\nBe brief.\n\n## Tone\nBe kind.",
+])
+def test_prompt_without_a_section_list_skips_the_section_check(tmp_path, sample_segments, monkeypatch, prompt):
+    """A user-edited prompt must not get every report thrown away."""
+    requests = _fake_claude(monkeypatch, _claude_text("It was a short, friendly call."))
+    prompts_dir = tmp_path / "custom"
+    prompts_dir.mkdir()
+    (prompts_dir / "friend.md").write_text(prompt, encoding="utf-8")
+    _run_checked(tmp_path, sample_segments, prompts_dir=str(prompts_dir))
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("context", _PROMPT_CONTEXTS)
+def test_every_prompt_file_lists_sections_to_check(context):
+    sections = report._expected_sections(_load_prompt(context, _PROMPTS_DIR))
+    assert len(sections) >= 5, f"{context}: {sections}"
+
+
+@pytest.mark.parametrize("response,reason", [
+    (_gemini(), "empty response, finish_reason STOP"),
+    (_gemini("   \n"), "empty response, finish_reason STOP"),
+    (_gemini(block_reason="PROHIBITED_CONTENT"), "prompt blocked: PROHIBITED_CONTENT"),
+    (_gemini("Half of a ## Overall Vibe", finish="SAFETY"), "finish_reason SAFETY"),
+    (_gemini(finish="RECITATION"), "finish_reason RECITATION"),
+], ids=["empty-candidate", "whitespace", "no-candidates", "safety-partial", "recitation"])
+def test_gemini_declined_or_empty_falls_back_to_haiku(tmp_path, sample_segments, monkeypatch, response, reason):
+    models = _fake_gemini(monkeypatch, response)
+    requests = _fake_claude(monkeypatch, _claude_text(_GOOD))
+    notes = []
+    content = _read(_run_checked(tmp_path, sample_segments, model="gemini-helium", notes=notes))
+
+    assert models == ["gemini-helium"]
+    assert [r["model"] for r in requests] == [_HAIKU]
+    assert notes == [_fell_back("gemini-helium", reason)]
+    assert f"**Model:** {_HAIKU}  " in content
+    assert "Half of a" not in content
+
+
+def test_gemini_decline_without_an_anthropic_key(tmp_path, sample_segments, monkeypatch):
+    _fake_gemini(monkeypatch, _gemini())
+    requests = _fake_claude(monkeypatch)
+    with pytest.raises(report.ReportUnavailable) as exc:
+        _run_checked(tmp_path, sample_segments, model="gemini-helium", anthropic_api_key="")
+    assert str(exc.value) == (
+        "No report: gemini-helium declined or returned nothing (empty response, "
+        f"finish_reason STOP), and there is no ANTHROPIC_API_KEY for the retry on {_HAIKU}."
+    )
+    assert requests == []
+    assert _saved_reports(tmp_path) == []
+
+
+def test_fallback_failure_saves_no_report(tmp_path, sample_segments, monkeypatch):
+    requests = _fake_claude(monkeypatch, _refusal(), _claude_message([]))
+    notes = []
+    with pytest.raises(report.ReportUnavailable) as exc:
+        _run_checked(tmp_path, sample_segments, notes=notes)
+    assert str(exc.value) == (
+        f"No report: {_SONNET} declined or returned nothing (refusal), and the retry "
+        f"on {_HAIKU} failed (empty response, stop_reason end_turn)."
+    )
+    assert [r["model"] for r in requests] == [_SONNET, _HAIKU]
+    assert notes == []
+    assert _saved_reports(tmp_path) == []
+
+
+def test_fallback_api_error_is_named_without_its_message(tmp_path, sample_segments, monkeypatch):
+    class OverloadedError(Exception):
+        status_code = 529
+
+    _fake_claude(monkeypatch, _refusal(), OverloadedError("request id req_123 secret-detail"))
+    with pytest.raises(report.ReportUnavailable) as exc:
+        _run_checked(tmp_path, sample_segments)
+    assert str(exc.value).endswith(f"the retry on {_HAIKU} failed (OverloadedError 529).")
+    assert "secret-detail" not in str(exc.value)
+
+
+def test_selected_haiku_is_retried_once(tmp_path, sample_segments, monkeypatch):
+    requests = _fake_claude(monkeypatch, _refusal(), _claude_text(_GOOD))
+    notes = []
+    _run_checked(tmp_path, sample_segments, model=_HAIKU, notes=notes)
+    assert [r["model"] for r in requests] == [_HAIKU, _HAIKU]
+    assert notes == [
+        f"Report model {_HAIKU} declined or returned nothing (refusal); retried on {_HAIKU}."
+    ]
+
+
+def test_haiku_is_not_asked_twice_after_an_api_error_fallback(tmp_path, sample_segments, monkeypatch):
+    requests = _fake_claude(monkeypatch, RuntimeError("boom"), _refusal())
+    with pytest.raises(report.ReportUnavailable) as exc:
+        _run_checked(tmp_path, sample_segments)
+    assert str(exc.value) == (
+        f"No report: {_HAIKU} declined or returned nothing (refusal) after {_SONNET} failed."
+    )
+    assert [r["model"] for r in requests] == [_SONNET, _HAIKU]
+    assert _saved_reports(tmp_path) == []
+
+
+# -- chunked transcripts (over _CHUNK_CHARS) ---------------------------------
+
+@pytest.fixture
+def long_segments():
+    """About 600k characters of transcript: two chunks."""
+    return [
+        {"start": float(i), "end": i + 1.0, "speaker": "Speaker A", "text": "word " * 200}
+        for i in range(600)
+    ]
+
+
+def test_long_segments_really_are_chunked(long_segments):
+    text = report._build_transcript_text(long_segments)
+    assert len(text) > 500_000
+    assert len(_split_transcript(text)) == 2
+
+
+def test_chunk_refusal_falls_back_for_that_chunk(tmp_path, long_segments, monkeypatch):
+    requests = _fake_claude(
+        monkeypatch, _refusal(), _claude_text(_GOOD), _claude_text(_GOOD), _claude_text(_GOOD)
+    )
+    notes = []
+    content = _read(_run_checked(tmp_path, long_segments, notes=notes))
+
+    assert [r["model"] for r in requests] == [_SONNET, _HAIKU, _SONNET, _SONNET]
+    assert notes == [_fell_back(_SONNET, "refusal")]
+    assert f"**Warning:** {notes[0]}  " in content
+
+
+def test_repeated_chunk_fallbacks_warn_once(tmp_path, long_segments, monkeypatch):
+    _fake_claude(
+        monkeypatch,
+        _refusal(), _claude_text(_GOOD), _refusal(), _claude_text(_GOOD), _claude_text(_GOOD),
+    )
+    notes = []
+    _run_checked(tmp_path, long_segments, notes=notes)
+    assert notes == [_fell_back(_SONNET, "refusal")]
+
+
+def test_chunk_that_fails_twice_stops_the_report(tmp_path, long_segments, monkeypatch):
+    """No synthesis around a missing part, and no further chunks are paid for."""
+    requests = _fake_claude(monkeypatch, _refusal(), _refusal())
+    with pytest.raises(report.ReportUnavailable):
+        _run_checked(tmp_path, long_segments)
+    assert len(requests) == 2
+    assert _saved_reports(tmp_path) == []
+
+
+def test_empty_synthesis_falls_back(tmp_path, long_segments, monkeypatch):
+    requests = _fake_claude(
+        monkeypatch,
+        _claude_text(_GOOD), _claude_text(_GOOD), _claude_message([]), _claude_text(_GOOD),
+    )
+    notes = []
+    _run_checked(tmp_path, long_segments, notes=notes)
+    assert [r["model"] for r in requests] == [_SONNET, _SONNET, _SONNET, _HAIKU]
+    assert notes == [_fell_back(_SONNET, "empty response, stop_reason end_turn")]
+
+
+def test_synthesis_without_sections_falls_back(tmp_path, long_segments, monkeypatch):
+    requests = _fake_claude(
+        monkeypatch,
+        _claude_text(_GOOD), _claude_text(_GOOD),
+        _claude_text("I am unable to combine these."), _claude_text(_GOOD),
+    )
+    _run_checked(tmp_path, long_segments, notes=[])
+    assert [r["model"] for r in requests][-1] == _HAIKU
+    assert "Keep the section headings" in requests[2]["system"]

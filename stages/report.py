@@ -11,6 +11,10 @@ For transcripts that exceed the context window the transcript is split into
 overlapping chunks, each chunk is analysed independently, and a final synthesis
 pass combines the partial reports.
 
+A refused or empty result is never saved. It is retried once on the Claude
+fallback model; if that fails too, run() raises ReportUnavailable and writes
+nothing.
+
 Output
 ------
   output/<name>_<timestamp>_report.md   — full Markdown report
@@ -19,8 +23,9 @@ Output
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from models import DEFAULT_MODEL, FALLBACK_MODELS, provider_for
 
@@ -134,24 +139,117 @@ CLAUDE_FALLBACK_MODEL = FALLBACK_MODELS["anthropic"]
 # this is well above report length; kept under the SDK non-streaming ceiling.
 _CLAUDE_MAX_TOKENS = 16_000
 
+# Gemini finish reasons that mean the answer was withheld or cut off by policy.
+# Any partial text that comes with them is discarded.
+_GEMINI_DECLINED_FINISH = frozenset({
+    "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT",
+    "SPII", "OTHER",
+})
+
+# The prompt files list their sections as "## Name" headings after this phrase.
+_SECTION_LIST_MARKER = "following sections"
+
+
+class ReportDeclined(RuntimeError):
+    """A model refused, or returned nothing usable. run() retries it once."""
+
+    def __init__(self, model: str, reason: str):
+        super().__init__(f"{model} declined or returned nothing ({reason})")
+        self.model = model
+        self.reason = reason
+
+
+class ReportUnavailable(RuntimeError):
+    """No report: a model declined and the retry did not produce one either.
+
+    The message is shown to the client, so it holds model IDs and stop reasons,
+    never an SDK error message.
+    """
+
+
+class _Truncated(RuntimeError):
+    """The model hit its output limit part-way through a report."""
+
+
+def _describe_failure(error: Exception) -> str:
+    """Why a retry failed, in words that are safe to show the client."""
+    if isinstance(error, ReportDeclined):
+        return error.reason
+    if isinstance(error, _Truncated):
+        return "output cut off at the token limit"
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    return f"{type(error).__name__} {status}" if status else type(error).__name__
+
+
+def _enum_name(value) -> str:
+    """'SAFETY' from an SDK enum or from its string form."""
+    return "none" if value is None else str(value).rsplit(".", 1)[-1]
+
+
+def _heading_words(line: str) -> str:
+    """Lower-case words only: '## 2. **Overall Vibe**:' -> '2 overall vibe'."""
+    return " ".join(re.findall(r"[^\W_]+", line.lower()))
+
+
+def _expected_sections(prompt: str) -> list[str]:
+    """Section names the prompt asks for; empty if it has no section list."""
+    _, marker, listing = prompt.partition(_SECTION_LIST_MARKER)
+    if not marker:
+        return []
+    names = re.findall(r"^#{2,4}[ \t]+(.+)$", listing, re.MULTILINE)
+    return [words for words in map(_heading_words, names) if words]
+
+
+def _has_expected_section(text: str, sections: list[str]) -> bool:
+    """True if any expected section is a heading in text, or none are expected."""
+    if not sections:
+        return True
+    lines = [line.strip() for line in text.splitlines()]
+    for i, line in enumerate(lines):
+        words = _heading_words(line)
+        if "speaker identification confidence" in words:
+            continue  # every prompt asks for this line; it is not a section
+        underlined = i + 1 < len(lines) and re.fullmatch(r"-{3,}|={3,}", lines[i + 1])
+        heading = line.startswith(("#", "**", "__")) or re.match(r"\d+[.)]\s", line) or underlined
+        if words in sections or (heading and any(name in words for name in sections)):
+            return True
+    return False
+
 
 def _call_gemini_model(client, system_prompt: str, user_message: str, model: str) -> str:
-    """Send one request to Gemini and return the response text."""
+    """Send one request to Gemini and return the response text.
+
+    Raises ReportDeclined for a blocked or empty response.
+    """
     full_prompt = f"{system_prompt}\n\n{user_message}"
     response = client.models.generate_content(
         model=model,
         contents=full_prompt,
     )
-    finish = getattr(response.candidates[0], "finish_reason", None) if response.candidates else None
-    if finish is not None and "MAX_TOKENS" in str(finish):
-        raise RuntimeError(f"{model} hit its output token limit; report would be truncated")
-    return response.text
+    candidate = response.candidates[0] if response.candidates else None
+    finish = _enum_name(getattr(candidate, "finish_reason", None))
+    if finish in _GEMINI_DECLINED_FINISH:
+        raise ReportDeclined(model, f"finish_reason {finish}")
+    text = response.text
+    if not (text or "").strip():
+        if candidate is not None:
+            reason = f"empty response, finish_reason {finish}"
+        else:
+            blocked = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
+            reason = (f"prompt blocked: {_enum_name(blocked)}" if blocked
+                      else "empty response, no candidates")
+        raise ReportDeclined(model, reason)
+    if finish == "MAX_TOKENS":
+        raise _Truncated(f"{model} hit its output token limit; report would be truncated")
+    return text
 
 
 def _call_gemini(client, system_prompt: str, user_message: str, model: str) -> tuple[str, str]:
     """Call Gemini, falling back to GEMINI_FALLBACK_MODEL on 503. Returns (response_text, actual_model)."""
     try:
         return _call_gemini_model(client, system_prompt, user_message, model), model
+    except ReportDeclined:
+        raise  # run() handles it, so that the client is told
     except Exception as e:
         if "503" in str(e) and model != GEMINI_FALLBACK_MODEL:
             print(f"[Stage 5] {model} unavailable, falling back to {GEMINI_FALLBACK_MODEL}...")
@@ -160,7 +258,10 @@ def _call_gemini(client, system_prompt: str, user_message: str, model: str) -> t
 
 
 def _call_claude_model(api_key: str, system_prompt: str, user_message: str, model: str) -> str:
-    """Send one request to Claude and return the response text."""
+    """Send one request to Claude and return the response text.
+
+    Raises ReportDeclined for a refusal or a response with no text.
+    """
     import anthropic
     client = anthropic.Anthropic(api_key=api_key)
     message = client.messages.create(
@@ -169,11 +270,18 @@ def _call_claude_model(api_key: str, system_prompt: str, user_message: str, mode
         system=system_prompt,
         messages=[{"role": "user", "content": user_message}],
     )
+    # A refusal can carry partial text, which is not a report.
+    if message.stop_reason == "refusal":
+        category = getattr(getattr(message, "stop_details", None), "category", None)
+        reason = f"refusal, category {category}" if isinstance(category, str) else "refusal"
+        raise ReportDeclined(model, reason)
     # Newer models may return thinking blocks ahead of the text, so take
     # every text block rather than assuming content[0] is text.
     text = "".join(b.text for b in message.content if b.type == "text")
+    if not text.strip():
+        raise ReportDeclined(model, f"empty response, stop_reason {message.stop_reason}")
     if message.stop_reason == "max_tokens":
-        raise RuntimeError(f"{model} hit max_tokens={_CLAUDE_MAX_TOKENS}; report would be truncated")
+        raise _Truncated(f"{model} hit max_tokens={_CLAUDE_MAX_TOKENS}; report would be truncated")
     return text
 
 
@@ -181,6 +289,8 @@ def _call_claude(api_key: str, system_prompt: str, user_message: str, model: str
     """Call Claude, falling back to Haiku on failure. Returns (response_text, actual_model)."""
     try:
         return _call_claude_model(api_key, system_prompt, user_message, model), model
+    except ReportDeclined:
+        raise  # run() handles it, so that the client is told
     except Exception as e:
         if model != CLAUDE_FALLBACK_MODEL:
             print(f"[Stage 5] {model} failed ({e}), falling back to {CLAUDE_FALLBACK_MODEL}...")
@@ -236,6 +346,7 @@ def run(
     anthropic_api_key: Optional[str] = None,
     context_hints: str = "",
     warnings: Optional[list[str]] = None,
+    on_warning: Optional[Callable[[str], None]] = None,
 ) -> str:
     """
     Run Stage 5.
@@ -248,8 +359,16 @@ def run(
     transcript's metadata.warnings) are added to the conversation metadata the
     model sees and to the report header. With none, both are exactly as before.
 
+    A refused or empty result (see ReportDeclined), or one with none of the
+    prompt's sections, is retried once on CLAUDE_FALLBACK_MODEL. When that
+    works, `on_warning` gets one line saying so, also added to the report
+    header. Each chunk and the synthesis pass are checked the same way.
+
     Returns:
         Path to the written report file.
+
+    Raises:
+        ReportUnavailable: the retry failed too. No file is written.
     """
     use_claude = provider_for(analysis_model) == "anthropic"
 
@@ -265,6 +384,8 @@ def run(
     print(f"\n[Stage 5] Generating analysis report (context: {context}, model: {analysis_model})...")
 
     instruction_prompt = _load_prompt(context, prompts_dir)
+    # Read before the hints are added: those are free text.
+    sections = _expected_sections(instruction_prompt)
     if context_hints.strip():
         instruction_prompt = (
             "CONTEXT HINTS (authoritative facts from the user — treat them "
@@ -283,11 +404,47 @@ def run(
     chunks = _split_transcript(transcript_text)
     n_chunks = len(chunks)
 
-    def _call(system_prompt: str, user_msg: str, model: str) -> tuple[str, str]:
-        if use_claude:
-            return _call_claude(_api_key, system_prompt, user_msg, model)
-        client = _genai.Client(api_key=_api_key)
-        return _call_gemini(client, system_prompt, user_msg, model)
+    fallback_notes: list[str] = []
+
+    def _checked(result: tuple[str, str]) -> tuple[str, str]:
+        text, model = result
+        if not (text or "").strip():
+            raise ReportDeclined(model, "empty response")
+        if not _has_expected_section(text, sections):
+            raise ReportDeclined(model, "none of the expected report sections")
+        return result
+
+    def _retry(declined: ReportDeclined, system_prompt: str, user_msg: str) -> tuple[str, str]:
+        fallback = CLAUDE_FALLBACK_MODEL
+        what = f"{declined.model} declined or returned nothing ({declined.reason})"
+        if declined.model == fallback and analysis_model != fallback:
+            # _call_claude had already moved to the fallback after an API error.
+            raise ReportUnavailable(f"No report: {what} after {analysis_model} failed.")
+        if not anthropic_api_key:
+            raise ReportUnavailable(
+                f"No report: {what}, and there is no ANTHROPIC_API_KEY for the retry on {fallback}."
+            )
+        print(f"[Stage 5] {what}; retrying once on {fallback}...")
+        try:
+            result = _checked(_call_claude(anthropic_api_key, system_prompt, user_msg, fallback))
+        except Exception as e:
+            raise ReportUnavailable(
+                f"No report: {what}, and the retry on {fallback} failed ({_describe_failure(e)})."
+            ) from e
+        verb = "retried on" if declined.model == fallback else "fell back to"
+        note = f"Report model {what}; {verb} {fallback}."
+        if note not in fallback_notes:
+            fallback_notes.append(note)
+        return result
+
+    def _call(system_prompt: str, user_msg: str) -> tuple[str, str]:
+        try:
+            if use_claude:
+                return _checked(_call_claude(_api_key, system_prompt, user_msg, analysis_model))
+            client = _genai.Client(api_key=_api_key)
+            return _checked(_call_gemini(client, system_prompt, user_msg, analysis_model))
+        except ReportDeclined as declined:
+            return _retry(declined, system_prompt, user_msg)
 
     actual_model = analysis_model
     provider = "Claude" if use_claude else "Gemini"
@@ -298,7 +455,7 @@ def run(
             f"## Conversation metadata\n\n{metadata_block}\n\n"
             f"## Transcript\n\n{transcript_text}"
         )
-        report_body, actual_model = _call(instruction_prompt, user_message, analysis_model)
+        report_body, actual_model = _call(instruction_prompt, user_message)
     else:
         print(f"[Stage 5] Transcript is large — splitting into {n_chunks} chunks...")
         partial_reports: list[str] = []
@@ -309,7 +466,7 @@ def run(
                 f"## Conversation metadata\n\n{metadata_block}\n\n"
                 f"## Transcript (part {i} of {n_chunks})\n\n{chunk}"
             )
-            partial, actual_model = _call(instruction_prompt, user_message, analysis_model)
+            partial, actual_model = _call(instruction_prompt, user_message)
             partial_reports.append(f"### Part {i} of {n_chunks}\n\n{partial}")
 
         print(f"[Stage 5] Synthesising {n_chunks} partial reports...")
@@ -317,10 +474,11 @@ def run(
             "You have received partial analysis reports for different sections of the same "
             "conversation. Combine them into one coherent, de-duplicated final report. "
             "Use clear Markdown section headings. Remove any repeated observations. "
+            "Keep the section headings the partial reports use. "
             "Maintain the analytical focus from the original instruction."
         )
         combined_partials = "\n\n---\n\n".join(partial_reports)
-        report_body, actual_model = _call(synthesis_prompt, combined_partials, analysis_model)
+        report_body, actual_model = _call(synthesis_prompt, combined_partials)
 
     print(f"[Stage 5] Report generated using {actual_model}")
 
@@ -334,7 +492,7 @@ def run(
         f"**Speakers:** {num_speakers}  ",
         f"**Model:** {actual_model}  ",
         f"**Generated:** {processed_at}  ",
-        *(f"**Warning:** {warning}  " for warning in warnings),
+        *(f"**Warning:** {warning}  " for warning in warnings + fallback_notes),
         "",
         "---",
         "",
@@ -351,4 +509,7 @@ def run(
         f.write(report_content)
 
     print(f"[Stage 5] Report saved: {report_path}")
+    if on_warning is not None:
+        for note in fallback_notes:
+            on_warning(note)
     return report_path
