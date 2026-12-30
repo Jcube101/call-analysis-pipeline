@@ -617,6 +617,8 @@ The hints are prepended as a labelled block before the instruction prompt, so th
 
 ## 23. Migrating Stage 5 models (Claude 5.5, Gemini 3.8 Flash / 4 Argon)
 
+For the current models see [§26](#26-refreshing-stage-5-models-2026-12-30) and `models.py`; some IDs below have since been replaced.
+
 ### Verify IDs against the API, not by pattern
 
 The Gemini IDs were confirmed from `client.models.list()` with our key (`gemini-3.8-flash`, `gemini-4-argon`) and the Claude IDs with `anthropic.Anthropic().models.retrieve(...)`. Neither Gemini ID follows the old `-preview` naming, so guessing would have been wrong.
