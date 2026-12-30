@@ -15,6 +15,7 @@ puts an empty stub at sys.modules["stages.diarize"] for the rest of the session.
 import importlib.util
 import io
 import os
+import random
 import sys
 import types
 
@@ -110,6 +111,16 @@ def stubbed(monkeypatch):
     torch.Tensor = type("Tensor", (), {})
     hub = types.ModuleType("huggingface_hub")
     hub.login = lambda token=None: None
+    # run() gives pyannote's clustering module its own `random` (the seed).
+    pyannote, audio, pipelines, clustering = (
+        types.ModuleType(name) for name in
+        ("pyannote", "pyannote.audio", "pyannote.audio.pipelines",
+         "pyannote.audio.pipelines.clustering")
+    )
+    pyannote.audio, audio.pipelines, pipelines.clustering = audio, pipelines, clustering
+    clustering.random = random
+    for module in (pyannote, audio, pipelines, clustering):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
     monkeypatch.setattr(diarize, "Pipeline", _FakePipeline)

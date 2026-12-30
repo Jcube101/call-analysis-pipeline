@@ -60,11 +60,9 @@ instantiates with **`max_num_embeddings = inf`**, so the cap never fires.
 
 `stages/diarize.py` now sets it to 1000. Above the cap pyannote picks the
 subset with an unseeded `random.shuffle()`, which made Stage 2 vary run to run
-(four runs of a 10-minute excerpt: 272, 272, 283, 270 segments), so `random` is
-now seeded with `CLUSTERING_SUBSAMPLE_SEED` around the call; six seeded runs
-were byte-identical. That holds for standalone runs, not under the API server
-with a WebSocket connected (§5). Measured on the 2h43m file with
-`num_speakers=2`:
+(four runs of a 10-minute excerpt: 272, 272, 283, 270 segments), so pyannote's
+clustering is given its own seeded generator (`PIPELINE_SEED`, §5). Measured on
+the 2h43m file with `num_speakers=2`:
 
 | cap | segments | speaker split | peak |
 |---|---|---|---|
@@ -168,7 +166,8 @@ longer than 28 minutes has been measured.
 ### Regression run on a real recording (2026-12-30)
 
 A 28-minute recording, first processed at batch size 32, was run again through
-the API server at 16.
+the API server at 16. That batch-32 transcript has since been replaced as the
+reference for this recording (§5).
 
 - All 380 transcript segments had identical start, end and speaker. The raw
   Stage 2 output of the batch-32 run was not saved, so it could not be compared.
@@ -476,21 +475,58 @@ WAV afterwards found nothing wrong with it. That link is inferred, not proven.
 
 ---
 
-## 5. Stage 2 is not repeatable under the API server on longer files — OPEN
+## 5. Stage 2 was not repeatable under the API server on longer files — FIXED
 
-**Status:** open, found 2026-12-30.
+**Status:** fixed 2026-12-30, the day it was found.
 
-`diarize.py` seeds `random` around the pyannote call so that the clustering
-subsample (above 1000 embeddings) is the same every run. That seeds the
+`diarize.py` seeded `random` around the pyannote call so that the clustering
+subsample (above 1000 embeddings) would be the same every run. That seeded the
 process-wide generator, and uvicorn draws from the same one: each WebSocket
 keepalive ping calls `random.getrandbits(32)`
 (`websockets_sansio_impl.py`, every 20 s per open connection, uvicorn 0.53.0)
 from the event-loop thread while Stage 2 runs in the worker thread. Pings that
-land between the seed and pyannote's `shuffle()` change which embeddings are
-clustered, and so the segments. How many land depends on how long segmentation
-and embeddings take and how many clients are connected.
+landed between the seed and pyannote's `shuffle()` changed which embeddings were
+clustered, and so the segments. How many landed depended on how long
+segmentation and embeddings took and how many clients were connected. A test
+server set to ping every 2 s, to stress this, got 283 segments from the old code
+on a 10-minute file with 28 pings during Stage 2, then 272 with 66, in one
+process. The CLI and files under the cap were not affected.
 
-Measured on a 28-minute recording, batch 16, 2 speakers. Segmentation and
+### The fix
+
+- `diarize.py` replaces the `random` reference inside
+  `pyannote.audio.pipelines.clustering` with a private
+  `random.Random(PIPELINE_SEED)` after each pipeline load. The server's other
+  threads cannot draw from it, and the global generator is no longer touched.
+  `shuffle()` is the only thing that module uses from `random`;
+  `tests/test_seeds.py` fails if a pyannote upgrade stops using it that way.
+- Stage 3 had a second, smaller source: Whisper's temperature-fallback retries
+  sample at random. `transcribe.py` now calls
+  `ctranslate2.set_random_seed(PIPELINE_SEED)` before each model load. With
+  Stage 2 fixed and without this, each repeat still differed in one
+  low-confidence segment (confidence 0.34 and 0.38).
+
+### Checked
+
+Stages 2–3 from the same clean WAV, accurate mode, 2 speakers, through the API
+server on one machine. The test server pinged every 2 s instead of the default
+20, and repeats had different ping counts:
+
+| file | Stage 2 segments | transcript segments | repeats |
+|---|---|---|---|
+| 2 minutes | 37 | 30 | identical, in the same server process and a fresh one |
+| 10 minutes | 283 | 175 | identical, in the same server process and a fresh one |
+| 28 minutes | 528 | 386 | identical, in two server processes, 62 and 198 pings |
+
+Identical means every segment's start, end and speaker, and the transcript's
+text and confidence. Stage 2 also matches what the old code gave standalone on
+all three files, so CLI speaker segments do not change. Server results on files
+over the cap change once and then stay the same. Not tested: fast mode, an
+automatic speaker count, another GPU or other library versions.
+
+### What the pings did to a real recording
+
+Measured on the 28-minute recording, batch 16, 2 speakers, before the fix. Segmentation and
 embeddings ran once; only the clustering was replayed, with extra
 `random.getrandbits(32)` calls after the seed:
 
@@ -506,14 +542,7 @@ embeddings ran once; only the clustering was replayed, with extra
 Standalone runs gave 528 all four times. The batch-16 server run logged 530 and
 matched all 380 segments of the batch-32 one, so both very likely landed on draw
 counts that give the same result. That is inferred from the code and the replay;
-the pings were not observed in a running server.
-
-- **Affected:** API server jobs over the cap (roughly any file over 5–6 minutes)
-  with a WebSocket connected, which is how the web UI runs.
-- **Not affected:** the CLI, and files under the cap.
-- **Possible fix, not done:** give pyannote's clustering module its own
-  `random.Random(CLUSTERING_SUBSAMPLE_SEED)` for the length of the call.
-  `shuffle()` is the only thing it uses from `random`.
+the pings were not counted in either of those two runs.
 
 ---
 
@@ -638,12 +667,14 @@ bit-identical (frame range, 500 ms gate decision, and sample values) across all
 3102 windows of the 2h43m file plus 89 synthetic windows each on four other WAVs,
 including zero-length, sub-500 ms, EOF-overrun and awkward-frame-count cases.
 
-**Do not** treat small transcript diffs between runs as a regression here.
-faster-whisper with `int8_float16` on CUDA is not deterministic: three
-consecutive runs of the *unmodified* old code on the same 1.4 s window produced
-three different texts ("Okay. I'm through." / "I'm through." / "I'm through.
-I'm through. But.", confidence 0.27-0.36). Only low-confidence segments are
-affected.
+**Small wording diffs in low-confidence segments** were normal between runs
+until 2026-12-30: three consecutive runs of the *unmodified* old code on the
+same 1.4 s window produced three different texts ("Okay. I'm through." / "I'm
+through." / "I'm through. I'm through. But.", confidence 0.27-0.36). That was
+very likely Whisper's temperature-fallback sampling, now seeded (§5): repeat
+runs of the same input matched in every check since. Still expect such diffs
+when the code or the segments differ, and when comparing with a transcript made
+before the seed.
 
 **One deliberate behaviour difference**, confined to `--skip-preprocess` with a
 WAV that did not come from Stage 1: if the input is not 16 kHz, `_WavReader`

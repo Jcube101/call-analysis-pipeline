@@ -34,12 +34,6 @@ from stages import reid_outcome
 # at the assignment in run() for why this is set and why 1000.
 MAX_CLUSTERING_EMBEDDINGS = 1000
 
-# Seed for that subsample. Above the cap, pyannote picks which embeddings to
-# cluster with an unseeded random.shuffle(), so four runs of a 10-minute
-# excerpt gave 272, 272, 283 and 270 segments. The value is arbitrary; fixing
-# it makes Stage 2 repeatable.
-CLUSTERING_SUBSAMPLE_SEED = 0
-
 # Stage 2's peak commit is a base that depends on the batch size plus a small
 # term for recording length.
 #
@@ -85,6 +79,22 @@ def _apply_batch_size(pipeline, batch_size: int) -> None:
     """
     pipeline.segmentation_batch_size = batch_size
     pipeline.embedding_batch_size = batch_size
+
+
+def _apply_clustering_seed(seed: int) -> None:
+    """Give pyannote's clustering its own random generator, seeded.
+
+    Above MAX_CLUSTERING_EMBEDDINGS pyannote picks which embeddings to cluster
+    with random.shuffle(), so unseeded runs of a 10-minute file gave 270 to 283
+    segments. Seeding the global generator is not enough: under the API server
+    uvicorn draws from it for every WebSocket keepalive ping while Stage 2 runs
+    (KNOWN-ISSUES.md §5). Called each time the pipeline loads, so every run
+    starts from the same state. Seed 0 gives what a standalone run gave when the
+    global generator was seeded with 0.
+    """
+    from pyannote.audio.pipelines import clustering
+
+    clustering.random = random.Random(seed)
 
 
 def _commit_status_mb() -> Optional[tuple[float, float]]:
@@ -729,6 +739,7 @@ def run(
     huggingface_hub.login(token=settings.huggingface_token)
     pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1")
     _apply_batch_size(pipeline, batch_size)
+    _apply_clustering_seed(settings.pipeline_seed)
 
     # Cap the embeddings fed to agglomerative clustering.
     #
@@ -794,14 +805,7 @@ def run(
     # Segmentation is started here rather than at its first hook call: the
     # whole-file audio load happens before that call and belongs to it.
     monitor.begin("segmentation")
-    # Seed the module-level `random` that pyannote's clustering subsample
-    # uses, then restore its state so nothing else in the process is affected.
-    random_state = random.getstate()
-    random.seed(CLUSTERING_SUBSAMPLE_SEED)
-    try:
-        diarization = pipeline(clean_wav_path, hook=monitor, **diarize_kwargs)
-    finally:
-        random.setstate(random_state)
+    diarization = pipeline(clean_wav_path, hook=monitor, **diarize_kwargs)
     monitor.end()
 
     # Collect raw segments — handle different pyannote output types across versions

@@ -136,7 +136,7 @@ Can be skipped with `--skip-preprocess` when a clean WAV already exists.
 | GPU acceleration | Used automatically if `torch.cuda.is_available()` |
 | Batch size | `DIARIZATION_BATCH_SIZE` (default 16) sets both the segmentation and embedding batch sizes after load; the 3.1 config says 32, which peaks ~1.5 GB higher for the same output and speed |
 | Clustering cap | `max_num_embeddings = 1000` (`MAX_CLUSTERING_EMBEDDINGS`); the 3.1 config disables it, which made clustering O(N²) in memory on long files (KNOWN-ISSUES.md §1) |
-| Seeded subsample | Above the cap pyannote subsamples with an unseeded `random.shuffle()`; `random` is seeded with `CLUSTERING_SUBSAMPLE_SEED` around the call (state saved and restored) so repeat CLI runs give identical segments. Not so under the API server with a WebSocket connected (KNOWN-ISSUES.md §5) |
+| Seeded subsample | Above the cap pyannote subsamples with `random.shuffle()`. After each pipeline load its clustering module is given a private `random.Random(PIPELINE_SEED)`, so repeat runs give identical segments, under the API server too (KNOWN-ISSUES.md §5) |
 | Output unwrapping | pyannote 3.x returns `DiarizeOutput`; `exclusive_speaker_diarization` attribute is the `Annotation` used for iteration |
 | Re-identification | MFCC + delta features (librosa, 20 coefficients) per segment ≥0.5 s, mean-pooled over time; KMeans clustering (`n_clusters=num_speakers`) with L2-normalised feature vectors; cluster IDs remapped to `SPEAKER_XX` in first-appearance order; segments <0.5 s inherit the label of their nearest longer segment |
 | Re-identification outcome | Reported through `run(on_reidentification=...)` as a dict whose shape lives in `stages/reid_outcome.py`: `ok` (every segment it tried was analysed), `partial` (clustering ran, but at least 1 segment — `PARTIAL_MIN_FAILED_SEGMENTS` — failed feature extraction and took its nearest neighbour's label), or `failed` (labels are pyannote's: scikit-learn missing, an exception, or too few usable segments). New labels are written back all at once or not at all. `warnings_for()` turns the outcome into warning strings; a fixed `NUM_SPEAKERS` that comes back short also warns, auto-detect does not |
@@ -181,6 +181,8 @@ Produces fine-grained sentence-level output. ~1x real-time on GTX 1650 for a 10-
 #### fast
 
 Same model and device setup. Merges consecutive same-speaker diarization segments into "turns" (gap ≤ 1 s), then makes one `model.transcribe()` call per turn. Produces one output segment per speaker turn — 10-20x fewer Whisper calls than accurate mode on long recordings, while preserving speaker-accurate boundaries (turns are built from diarization, not from Whisper's internal chunking).
+
+**Seed:** `ctranslate2.set_random_seed(PIPELINE_SEED)` runs before each model load, in both modes, so the sampling Whisper does when it retries a low-confidence clip repeats (KNOWN-ISSUES.md §5).
 
 **Model lifetime:** `run()` keeps the `WhisperModel` in the module-level `_active_model`. The API server frees it after each job with `release_model()` (off with `RELEASE_WHISPER_AFTER_JOB=0`); the CLI leaves it to process exit. It used to be held until exit because of a March 2026 ctranslate2 teardown crash that no longer reproduces on the pinned versions — see KNOWN-ISSUES.md §2.
 
@@ -247,6 +249,7 @@ Supports both Anthropic Claude (`claude-*` models) and Google Gemini (`gemini-*`
 | `word_timestamps` | `WORD_TIMESTAMPS` | `--word-timestamps` | `False` |
 | `release_whisper_after_job` | `RELEASE_WHISPER_AFTER_JOB` | — (API server only) | `True` |
 | `diarization_batch_size` | `DIARIZATION_BATCH_SIZE` | — | `16` |
+| `pipeline_seed` | `PIPELINE_SEED` | — | `0` |
 
 ---
 
