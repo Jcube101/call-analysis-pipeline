@@ -546,6 +546,37 @@ the pings were not counted in either of those two runs.
 
 ---
 
+## 6. A refused or empty Stage 5 result could be saved as a report — FIXED
+
+Found by reading the code on 2026-12-30, not seen in a real job. `_call_claude_model` ignored
+`stop_reason == "refusal"` and returned whatever text there was, so a refusal saved a report
+with a header and an empty or partial body, and the job said it succeeded. Gemini returns
+`response.text = None` when blocked, which became the literal text "None" inside a chunked
+report's parts.
+
+Now such a result is retried once on `claude-haiku-5-5`, and if that fails the job completes
+with the transcript, no report and the reason in `warnings` (CLAUDE.md, Stage 5). Tested with
+mocked SDK responses only: no real refusal has been triggered. The section check was run over
+the 53 reports on disk and rejected none of them; none was a `work_interview` or
+`user_interview` report.
+
+### What is still not covered
+
+- **After a server restart the reason is gone.** `report_error` and the warning live in the
+  job dict. A recovered job shows no warning, and a report-from-json job that reused a call's
+  folder shows that call's earlier report.
+- **The section check reads headings.** A report written entirely in another language, or a
+  synthesis that renamed every heading, is treated as declined. A refusal that uses one of
+  the section names as a heading passes. A prompt without the words "following sections" is
+  not checked.
+- **Other Stage 5 errors still fail the job.** An API error on both models, or truncation,
+  sends `error` over the WebSocket without the transcript (it is on disk and downloadable).
+- **The web UI (job-joseph repo) was not changed.** Its warnings box is titled "speaker
+  labels may be less accurate" whatever the warning says, and in Report from Transcript mode
+  a job with no report shows "No output received" without the reason.
+
+---
+
 ## Tooling caveat — `squeeze.py` cannot pressure-test GPU stages
 
 The memory balloon used for the Stage 1 measurements allocates and touches

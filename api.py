@@ -18,8 +18,8 @@ Job lifecycle
 WebSocket message shapes
 ------------------------
   {"type": "progress", "stage": 1, "stage_name": "Preprocess", "message": "..."}
-  {"type": "complete", "transcript": [...], "report": "...|null", "metadata": {...},
-   "warnings": ["..."]}
+  {"type": "complete", "transcript": [...], "report": "...|null", "report_error": "...|null",
+   "metadata": {...}, "warnings": ["..."]}
   {"type": "error", "message": "..."}
 
 All messages are appended to job["message_queue"] so reconnecting clients can
@@ -313,6 +313,8 @@ def get_or_recover_job(job_id: str) -> Optional[dict]:
         "warnings": [],
         "report_path": latest_report,
         "report": None,
+        # Not written to disk, so unknown after a restart.
+        "report_error": None,
         "error": None,
     }
 
@@ -474,6 +476,7 @@ def _push_complete(job_id: str) -> None:
         "type": "complete",
         "transcript": job.get("transcript") or [],
         "report": job.get("report"),
+        "report_error": job.get("report_error"),
         "metadata": job.get("metadata", {}),
         "warnings": job.get("warnings") or [],
     })
@@ -688,6 +691,7 @@ def _run_pipeline(job_id: str, input_path: str, params: dict) -> None:
                 target=_heartbeat_worker, args=(job_id, _stop_hb), daemon=True
             )
             _hb.start()
+            report_notes: list[str] = []
             try:
                 report_path = report.run(
                     segments=transcribed_segments,
@@ -703,19 +707,33 @@ def _run_pipeline(job_id: str, input_path: str, params: dict) -> None:
                     anthropic_api_key=settings.anthropic_api_key,
                     context_hints=job.get("context_hints", ""),
                     warnings=job["warnings"],
+                    on_warning=report_notes.append,
                 )
+            except report.ReportUnavailable as e:
+                # The transcript is still delivered, with the reason and no report.
+                report_path = None
+                job["report_error"] = str(e)
+                report_notes.append(str(e))
             finally:
                 _stop_hb.set()
                 _hb.join(timeout=1)
 
-            job["report_path"] = report_path
-            try:
-                with open(report_path, encoding="utf-8") as f:
-                    job["report"] = f.read()
-            except Exception as e:
-                print(f"[error] Could not read report file: {e}")
-            files["report"] = report_path
-            _push_progress(job_id, 5, "AI Report", "Done")
+            if report_notes:
+                # New list: the old one is what Stage 4 wrote into the JSON.
+                job["warnings"] = job["warnings"] + report_notes
+                job["metadata"]["warnings"] = job["warnings"]
+
+            if report_path:
+                job["report_path"] = report_path
+                try:
+                    with open(report_path, encoding="utf-8") as f:
+                        job["report"] = f.read()
+                except Exception as e:
+                    print(f"[error] Could not read report file: {e}")
+                files["report"] = report_path
+                _push_progress(job_id, 5, "AI Report", "Done")
+            else:
+                _push_progress(job_id, 5, "AI Report", "No report generated")
 
         job["status"] = "complete"
         job["files"] = files
@@ -804,6 +822,8 @@ def _run_report_from_json(job_id: str, json_path: str, params: dict) -> None:
             target=_heartbeat_worker, args=(job_id, _stop_hb), daemon=True
         )
         _hb.start()
+        report_notes: list[str] = []
+        report_error: Optional[str] = None
         try:
             report_path = report.run(
                 segments=transcribed_segments,
@@ -819,7 +839,11 @@ def _run_report_from_json(job_id: str, json_path: str, params: dict) -> None:
                 anthropic_api_key=settings.anthropic_api_key,
                 context_hints=job.get("context_hints", ""),
                 warnings=warnings,
+                on_warning=report_notes.append,
             )
+        except report.ReportUnavailable as e:
+            report_path, report_error = None, str(e)
+            report_notes.append(report_error)
         finally:
             _stop_hb.set()
             _hb.join(timeout=1)
@@ -827,22 +851,29 @@ def _run_report_from_json(job_id: str, json_path: str, params: dict) -> None:
         # Read report content into job state before sending the complete message.
         # If this read fails the error is logged and report_text stays None —
         # the client will fall back to /reconnect which re-reads from disk.
-        try:
-            with open(report_path, encoding="utf-8") as f:
-                report_text = f.read()
-        except Exception as e:
-            print(f"[error] Could not read report file: {e}")
-            report_text = None
+        report_text = None
+        if report_path:
+            try:
+                with open(report_path, encoding="utf-8") as f:
+                    report_text = f.read()
+            except Exception as e:
+                print(f"[error] Could not read report file: {e}")
+
+        if report_notes:
+            warnings = warnings + report_notes
+            json_meta = {**json_meta, "warnings": warnings}
 
         job["report"] = report_text
         job["report_path"] = report_path
+        job["report_error"] = report_error
         job["transcript"] = transcribed_segments
         job["metadata"] = json_meta
         job["warnings"] = warnings
         job["current_stage"] = 5
         job["stage_name"] = "AI Report"
-        job["progress_message"] = "Done"
-        files["report"] = report_path
+        job["progress_message"] = "Done" if report_path else "No report generated"
+        if report_path:
+            files["report"] = report_path
         job["status"] = "complete"
         job["files"] = files
         _push_complete(job_id)
@@ -851,8 +882,9 @@ def _run_report_from_json(job_id: str, json_path: str, params: dict) -> None:
         # Stage 5 only, so the segment count comes from the uploaded JSON and
         # the only outputs are that JSON (relabelled, if speaker names were
         # given) and the report — there is no clean WAV or .txt transcript.
+        outcome = "Report complete" if report_path else "Finished without a report"
         print(
-            f"\n[job {job_id}] Report complete in {_fmt_duration(time.time() - started_at)} "
+            f"\n[job {job_id}] {outcome} in {_fmt_duration(time.time() - started_at)} "
             f"— {len(transcribed_segments)} segment(s) from transcript"
         )
         for kind in ("json", "report"):
@@ -975,6 +1007,7 @@ async def analyse(
         "reid": None,
         "warnings": [],
         "report_path": None,
+        "report_error": None,
         "report": None,
         "error": None,
         "output_dir": job_dir,
@@ -1059,6 +1092,7 @@ async def report_from_json(
         "reid": None,
         "warnings": prior.get("warnings", []),
         "report": None,
+        "report_error": None,
         "error": None,
         "output_dir": job_dir,
         # The previous run's report is not this job's output; until Stage 5
@@ -1105,7 +1139,10 @@ async def reconnect(job_id: str):
     # previous run's report, and serving (or caching) that mid-run is how a
     # stale report reached a client and could overwrite the new one.
     report = job.get("report")
-    if report is None and status not in ("queued", "running"):
+    # Set when this run produced no report. The folder can still hold an earlier
+    # run's, which must not be served as this one's.
+    report_error = job.get("report_error")
+    if report is None and not report_error and status not in ("queued", "running"):
         report_path = job.get("report_path")
         if not report_path:
             job_dir = job.get("output_dir", f"output/jobs/{job_id}")
@@ -1128,6 +1165,8 @@ async def reconnect(job_id: str):
     # can still see the file landed on disk.
     report_expected = bool(job.get("generate_report", False))
     outputs = _available_outputs(job.get("output_dir") or f"output/jobs/{job_id}")
+    if report_error:
+        outputs["report"] = False
 
     body = {
         "status": status,
@@ -1140,6 +1179,7 @@ async def reconnect(job_id: str):
         "message_queue": job.get("message_queue", []),
         "transcript": job.get("transcript"),
         "report": report,
+        "report_error": report_error,
         "metadata": job.get("metadata", {}),
         "warnings": job.get("warnings") or [],
         "error": job.get("error"),
@@ -1176,6 +1216,8 @@ async def download(job_id: str, file_type: str):
     media_type = media_types[file_type]
     file_path = None
     if file_type == "report":
+        if job.get("report_error"):
+            raise HTTPException(status_code=404, detail=job["report_error"])
         # The report this job actually produced, when known; the folder can
         # hold reports from earlier runs of the same call.
         known = job.get("report_path")

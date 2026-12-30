@@ -286,6 +286,7 @@ def main() -> None:
         print("=" * 60)
 
         total_start = time.time()
+        report_notes: list[str] = []
         try:
             report_path = report.run(
                 segments=transcribed_segments,
@@ -300,6 +301,7 @@ def main() -> None:
                 gemini_api_key=settings.gemini_api_key,
                 anthropic_api_key=settings.anthropic_api_key,
                 warnings=warnings,
+                on_warning=report_notes.append,
             )
         except Exception as e:
             print(f"\n[error] Stage 5 (report) failed: {e}")
@@ -321,6 +323,8 @@ def main() -> None:
             print(f"  JSON:     {relabelled_json_path}")
         print(f"  Report:   {report_path}")
         print(f"  Elapsed:  {_fmt_duration(elapsed)}")
+        for note in report_notes:
+            print(f"  Warning:  {note}")
         print("=" * 60)
         return
 
@@ -476,6 +480,7 @@ def main() -> None:
     report_path = None
     if args.report:
         t = time.time()
+        report_notes = []
         try:
             report_path = report.run(
                 segments=transcribed_segments,
@@ -490,20 +495,27 @@ def main() -> None:
                 gemini_api_key=settings.gemini_api_key,
                 anthropic_api_key=settings.anthropic_api_key,
                 warnings=warnings,
+                on_warning=report_notes.append,
             )
+        except report.ReportUnavailable as e:
+            # The transcript is written; finish without a report and say why.
+            print(f"\n[error] Stage 5 (report): {e}")
+            report_notes.append(str(e))
         except Exception as e:
             print(f"\n[error] Stage 5 (report) failed: {e}")
             sys.exit(1)
         stage_times["Stage 5"] = time.time() - t
+        warnings = warnings + report_notes
 
         # Print first ~20 lines of the report body as a terminal summary
-        print("\n--- Report preview ---")
-        with open(report_path, encoding="utf-8") as f:
-            preview_lines = f.readlines()
-        print("".join(preview_lines[:20]).rstrip())
-        if len(preview_lines) > 20:
-            print(f"  ... ({len(preview_lines) - 20} more lines in {report_path})")
-        print("----------------------")
+        if report_path:
+            print("\n--- Report preview ---")
+            with open(report_path, encoding="utf-8") as f:
+                preview_lines = f.readlines()
+            print("".join(preview_lines[:20]).rstrip())
+            if len(preview_lines) > 20:
+                print(f"  ... ({len(preview_lines) - 20} more lines in {report_path})")
+            print("----------------------")
 
     # --- Summary ---
     total_elapsed = time.time() - total_start

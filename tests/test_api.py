@@ -1804,3 +1804,171 @@ def test_report_from_json_with_no_context_sent(
         assert calls[0]["context"] == expected
     finally:
         jobs.pop(job_id, None)
+
+
+# ---------------------------------------------------------------------------
+# Stage 5 refused or empty: fallback warning, or no report plus the reason
+# ---------------------------------------------------------------------------
+
+_FELL_BACK = ("Report model claude-sonnet-5-6 declined or returned nothing (refusal); "
+              "fell back to claude-haiku-5-5.")
+_NO_REPORT = ("No report: claude-sonnet-5-6 declined or returned nothing (refusal), and "
+              "the retry on claude-haiku-5-5 failed (refusal).")
+
+
+def _report_that_fell_back(**kwargs):
+    kwargs["on_warning"](_FELL_BACK)
+    path = os.path.join(kwargs["output_dir"], "input_20261230_120000_report.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# Call Analysis Report\n")
+    return path
+
+
+def _report_unavailable(**kwargs):
+    raise _api.report.ReportUnavailable(_NO_REPORT)
+
+
+def _run_stage5_pipeline(client, monkeypatch, fake_report, outcome_name="partial"):
+    outcome, _ = _OUTCOMES[outcome_name]
+    _stub_heavy_stages(monkeypatch, outcome)
+    monkeypatch.setattr(_api.report, "run", fake_report)
+    monkeypatch.setattr(_api.settings, "validate_for_report", lambda model: None)
+    job_id, job = _post_analyse(client, generate_report="true")
+    input_path = next(
+        os.path.join(job["output_dir"], f) for f in os.listdir(job["output_dir"])
+        if f.startswith("input.")
+    )
+    _api._run_pipeline(job_id, input_path, job["params"])
+    return job_id, job
+
+
+def _only(job, kind):
+    return [m for m in job["message_queue"] if m["type"] == kind]
+
+
+def test_pipeline_shows_the_report_fallback_as_a_warning(client, monkeypatch, capsys):
+    reid_warnings = _OUTCOMES["partial"][1]
+    job_id, job = _run_stage5_pipeline(client, monkeypatch, _report_that_fell_back)
+    try:
+        assert job["status"] == "complete", job.get("error")
+        expected = reid_warnings + [_FELL_BACK]
+        assert job["warnings"] == expected
+        assert job["metadata"]["warnings"] == expected
+        complete = _only(job, "complete")[0]
+        assert complete["warnings"] == expected
+        assert complete["report"] and complete["report_error"] is None
+        assert client.get(f"/reconnect/{job_id}").json()["warnings"] == expected
+        assert f"[job {job_id}] Warning: {_FELL_BACK}" in capsys.readouterr().out
+        # A re-upload of the transcript must not carry a report warning into the next prompt.
+        with open(job["files"]["json"], encoding="utf-8") as f:
+            assert json.load(f)["metadata"]["warnings"] == reid_warnings
+    finally:
+        jobs.pop(job_id, None)
+
+
+@pytest.mark.parametrize("outcome_name", ["ok", "partial"])
+def test_pipeline_without_a_report_still_delivers_the_transcript(client, monkeypatch, capsys, outcome_name):
+    expected = _OUTCOMES[outcome_name][1] + [_NO_REPORT]
+    job_id, job = _run_stage5_pipeline(client, monkeypatch, _report_unavailable, outcome_name)
+    try:
+        assert job["status"] == "complete", job.get("error")
+        assert job["error"] is None
+        assert _only(job, "error") == []
+        complete = _only(job, "complete")[0]
+        assert [s["text"] for s in complete["transcript"]] == ["line 0", "line 1"]
+        assert complete["report"] is None
+        assert complete["report_error"] == _NO_REPORT
+        assert complete["warnings"] == expected
+        assert complete["metadata"]["warnings"] == expected
+        assert "report" not in job["files"] and job["report_path"] is None
+
+        body = client.get(f"/reconnect/{job_id}").json()
+        assert body["status"] == "complete" and body["report"] is None
+        assert body["report_error"] == _NO_REPORT
+        assert body["report_expected"] is True
+        assert body["outputs"]["report"] is False
+        assert body["outputs"]["transcript"] is True
+        assert client.get(f"/download/{job_id}/report").status_code == 404
+        assert client.get(f"/download/{job_id}/transcript").status_code == 200
+        assert f"[job {job_id}] Warning: {_NO_REPORT}" in capsys.readouterr().out
+    finally:
+        jobs.pop(job_id, None)
+
+
+def test_failed_report_does_not_serve_the_previous_runs_report(client, monkeypatch):
+    """report-from-json reuses the call's folder, which already holds a report."""
+    job_id = "call-with-an-old-report"
+    job_dir = _make_job_dir(os.getcwd(), job_id)
+    with open(os.path.join(job_dir, "input_20261001_120000_report.md"), "w", encoding="utf-8") as f:
+        f.write("# OLD report\n")
+    monkeypatch.setattr(_api.report, "run", _report_unavailable)
+    monkeypatch.setattr(_api.settings, "validate_for_report", lambda model: None)
+    monkeypatch.setattr(_api, "_send_ws", lambda job_id, payload: None)
+    uploaded = {"job_id": job_id, "warnings": ["Careful."]}
+    payload = {"metadata": uploaded, "transcript": [dict(s, text="hi") for s in _STUB_SEGMENTS]}
+    files = {"file": ("t.json", json.dumps(payload), "application/json")}
+    try:
+        assert client.post("/report-from-json", files=files).json()["job_id"] == job_id
+        job = jobs[job_id]
+        _api._run_report_from_json(job_id, os.path.join(job_dir, "transcript.json"), job["params"])
+
+        assert job["status"] == "complete", job.get("error")
+        complete = _only(job, "complete")[0]
+        assert len(complete["transcript"]) == 2
+        assert complete["report"] is None
+        assert complete["warnings"] == ["Careful.", _NO_REPORT]
+        body = client.get(f"/reconnect/{job_id}").json()
+        assert body["report"] is None and body["outputs"]["report"] is False
+        assert jobs[job_id]["report"] is None
+        assert client.get(f"/download/{job_id}/report").status_code == 404
+        assert client.get(f"/status/{job_id}").json()["progress_message"] == "No report generated"
+    finally:
+        jobs.pop(job_id, None)
+
+
+def test_report_from_json_shows_the_fallback_warning(client, monkeypatch, capsys):
+    monkeypatch.setattr(_api.report, "run", _report_that_fell_back)
+    monkeypatch.setattr(_api.settings, "validate_for_report", lambda model: None)
+    monkeypatch.setattr(_api, "_send_ws", lambda job_id, payload: None)
+    payload = {"metadata": {}, "transcript": [dict(s, text="hi") for s in _STUB_SEGMENTS]}
+    files = {"file": ("t.json", json.dumps(payload), "application/json")}
+    job_id = client.post("/report-from-json", files=files).json()["job_id"]
+    job = jobs[job_id]
+    try:
+        _api._run_report_from_json(job_id, os.path.join(job["output_dir"], "transcript.json"), job["params"])
+        assert job["warnings"] == [_FELL_BACK]
+        assert job["metadata"]["warnings"] == [_FELL_BACK]
+        assert _only(job, "complete")[0]["report"]
+        assert f"[job {job_id}] Warning: {_FELL_BACK}" in capsys.readouterr().out
+    finally:
+        jobs.pop(job_id, None)
+
+
+def test_refusal_from_the_sdk_ends_in_a_completed_job(client, monkeypatch):
+    """No stubbed report.run: a real refusal response, through to the client."""
+    refused = types.SimpleNamespace(content=[], stop_reason="refusal", stop_details=None)
+    asked = []
+
+    class FakeAnthropic:
+        def __init__(self, **kwargs):
+            self.messages = types.SimpleNamespace(
+                create=lambda **kw: asked.append(kw["model"]) or refused
+            )
+
+    monkeypatch.setattr("anthropic.Anthropic", FakeAnthropic)
+    monkeypatch.setattr(_api.settings, "validate_for_report", lambda model: None)
+    monkeypatch.setattr(_api, "_send_ws", lambda job_id, payload: None)
+    payload = {"metadata": {}, "transcript": [dict(s, text="hi") for s in _STUB_SEGMENTS]}
+    files = {"file": ("t.json", json.dumps(payload), "application/json")}
+    job_id = client.post("/report-from-json", files=files).json()["job_id"]
+    job = jobs[job_id]
+    try:
+        _api._run_report_from_json(job_id, os.path.join(job["output_dir"], "transcript.json"), job["params"])
+        assert job["status"] == "complete", job.get("error")
+        assert asked == ["claude-sonnet-5-6", "claude-haiku-5-5"]
+        complete = _only(job, "complete")[0]
+        assert len(complete["transcript"]) == 2 and complete["report"] is None
+        assert complete["report_error"] == _NO_REPORT
+        assert not [f for f in os.listdir(job["output_dir"]) if f.endswith("_report.md")]
+    finally:
+        jobs.pop(job_id, None)

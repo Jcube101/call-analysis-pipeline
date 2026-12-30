@@ -385,7 +385,7 @@ WebSocket `progress` messages carry `stage`, `stage_name` and `message`. During 
 
 A counted phase starts at `0` and updates at most every 5% and every 10 s. Other phases send `percent: null`. `100` is never sent: a phase ends when the next message arrives. Stage 5 sends only the heartbeat ping. The terminal shows the same stages as tqdm bars.
 
-The `complete` message, `GET /reconnect/{job_id}` and `GET /status/{job_id}` all carry `warnings`, a list of short strings that is empty for a clean run. It is set when Stage 2's speaker re-identification is `partial` (one or more segments failed feature extraction and took their neighbour's label) or `failed` (labels are pyannote's own), or when a fixed `NUM_SPEAKERS` comes back short. `/status` also carries `reid`, the raw outcome with its counts. The server prints each one as `[job ...] Warning: ...`.
+The `complete` message, `GET /reconnect/{job_id}` and `GET /status/{job_id}` all carry `warnings`, a list of short strings that is empty for a clean run. It is set when Stage 2's speaker re-identification is `partial` (one or more segments failed feature extraction and took their neighbour's label) or `failed` (labels are pyannote's own), or when a fixed `NUM_SPEAKERS` comes back short. Stage 5 adds a line when the report model refused or returned nothing and `claude-haiku-5-5` wrote the report instead. If that retry fails too, the job still completes with the transcript, `report` is `null`, and the reason is in `warnings` and `report_error`. `/status` also carries `reid`, the raw outcome with its counts. The server prints each one as `[job ...] Warning: ...`.
 
 ## Download endpoints
 
@@ -410,7 +410,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-347 tests across 11 modules. Covers: the default conversation context (`date`) and what a job with no context or an invalid one gets, that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+392 tests across 12 modules. Covers: the default conversation context (`date`) and what a job with no context or an invalid one gets, that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, refused or empty reports (CLI and API), the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -536,7 +536,7 @@ call-analysis-pipeline/
 ├── tools/
 │   ├── merge_transcripts.py  # Merge part 1 + part 2 transcript JSONs
 │   └── swap_speakers.py      # Swap two speaker labels in a transcript JSON
-├── tests/                # pytest unit tests (347)
+├── tests/                # pytest unit tests (392)
 ├── prompts/
 │   ├── friend.md              # Analysis prompt for friend conversations
 │   ├── work.md                # Analysis prompt for work conversations
