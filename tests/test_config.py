@@ -109,14 +109,14 @@ def test_validate_for_report_raises_without_gemini_key(monkeypatch):
     s = Settings()
     s.gemini_api_key = ""
     with pytest.raises(EnvironmentError, match="GEMINI_API_KEY"):
-        s.validate_for_report("gemini-3.8-flash")
+        s.validate_for_report("gemini-helium")
 
 
 def test_validate_for_report_passes_with_gemini_key(monkeypatch):
     """validate_for_report() passes when GEMINI_API_KEY is set for gemini model."""
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     s = Settings()
-    s.validate_for_report("gemini-3.8-flash")  # should not raise
+    s.validate_for_report("gemini-helium")  # should not raise
 
 
 def test_validate_for_report_raises_without_anthropic_key(monkeypatch):

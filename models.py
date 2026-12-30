@@ -12,25 +12,30 @@ from __future__ import annotations
 # API ID -> {label, provider}. Order is the order the frontend dropdown shows.
 MODELS: dict[str, dict[str, str]] = {
     "claude-haiku-5-5":  {"label": "Claude Haiku 5.5",  "provider": "anthropic"},
-    "claude-sonnet-5-5": {"label": "Claude Sonnet 5.5", "provider": "anthropic"},
-    "gemini-3.8-flash":  {"label": "Gemini 3.8 Flash",  "provider": "google"},
-    "gemini-4-argon":    {"label": "Gemini 4 Argon",    "provider": "google"},
+    "claude-sonnet-5-6": {"label": "Claude Sonnet 5.6", "provider": "anthropic"},
+    "claude-opus-5-6":   {"label": "Claude Opus 5.6",   "provider": "anthropic"},
+    "gemini-helium":     {"label": "Gemini Helium",     "provider": "google"},
+    "gemini-4-carbon":   {"label": "Gemini 4 Carbon",   "provider": "google"},
 }
 
-DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 
 # Model retried when a call to another model of the same provider fails
 FALLBACK_MODELS: dict[str, str] = {
     "anthropic": "claude-haiku-5-5",
-    "google": "gemini-3.8-flash",
+    "google": "gemini-helium",
 }
 
-# Retired IDs still sent by saved frontend state (localStorage) or old scripts
+# Retired or removed IDs still sent by saved frontend state (localStorage) or
+# old scripts. resolve_model() looks up once, so each must name a current model.
 LEGACY_ALIASES: dict[str, str] = {
     "claude-haiku-4-5-20251001": "claude-haiku-5-5",
-    "claude-sonnet-4-6": "claude-sonnet-5-5",
-    "gemini-3-flash-preview": "gemini-3.8-flash",
-    "gemini-3.1-pro-preview": "gemini-4-argon",
+    "claude-sonnet-4-6": "claude-sonnet-5-6",
+    "claude-sonnet-5-5": "claude-sonnet-5-6",
+    "gemini-3-flash-preview": "gemini-helium",
+    "gemini-3.8-flash": "gemini-helium",
+    "gemini-3.1-pro-preview": "gemini-4-carbon",
+    "gemini-4-argon": "gemini-4-carbon",
 }
 
 ALLOWED_MODELS: list[str] = list(MODELS)

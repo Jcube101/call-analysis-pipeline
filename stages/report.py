@@ -149,7 +149,7 @@ def _call_gemini_model(client, system_prompt: str, user_message: str, model: str
 
 
 def _call_gemini(client, system_prompt: str, user_message: str, model: str) -> tuple[str, str]:
-    """Call Gemini, falling back to Flash on 503. Returns (response_text, actual_model)."""
+    """Call Gemini, falling back to GEMINI_FALLBACK_MODEL on 503. Returns (response_text, actual_model)."""
     try:
         return _call_gemini_model(client, system_prompt, user_message, model), model
     except Exception as e:
