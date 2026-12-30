@@ -125,7 +125,7 @@ Edit `.env` and fill in:
 
 - `HUGGINGFACE_TOKEN` — required for speaker diarization. Get a token at https://huggingface.co/settings/tokens, then accept the model license at https://huggingface.co/pyannote/speaker-diarization-3.1
 - `ANTHROPIC_API_KEY` — required for `--report` with Claude models (default). Get a key at https://console.anthropic.com/settings/keys
-- `GEMINI_API_KEY` — required for `--report` with Gemini models. Get a free key at https://aistudio.google.com/app/apikey
+- `GEMINI_API_KEY` — required for `--report` with Gemini models. Get a key at https://aistudio.google.com/app/apikey. `gemini-helium` has a free tier; `gemini-4-carbon` needs a paid plan. On the free tier, Google may use your prompts (which include the transcript) and the responses to improve its products, per its [terms](https://aistudio.google.com/docs/terms)
 - Supported models (selectable via the web UI, the `analysis_model` API parameter, or `--report-model` on the CLI): `claude-sonnet-5-6` (default), `claude-haiku-5-5` (cheapest), `claude-opus-5-6` (premium), `gemini-helium`, `gemini-4-carbon` (no free tier). The list lives in `models.py`. Old and removed IDs are remapped to their successors.
 - **Removed (2026-10-14):** the old API field `gemini_model` (renamed `analysis_model`, since it carries Claude and Gemini models) is no longer read. A request that still sends it is not rejected: the value is ignored, the default model is used unless `analysis_model` is also sent, and the server prints `[models] Ignored removed field 'gemini_model'; send 'analysis_model'`.
 - `CONVERSATION_CONTEXT` — `friend`, `work`, `work_interview`, `user_interview`, `public_interview`, or `date` (default: `date`)
