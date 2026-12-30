@@ -172,7 +172,7 @@ class _Truncated(RuntimeError):
 
 
 def _describe_failure(error: Exception) -> str:
-    """Why a retry failed, in words that are safe to show the client."""
+    """Why a model call failed, in words that are safe to show the client."""
     if isinstance(error, ReportDeclined):
         return error.reason
     if isinstance(error, _Truncated):
@@ -244,8 +244,14 @@ def _call_gemini_model(client, system_prompt: str, user_message: str, model: str
     return text
 
 
-def _call_gemini(client, system_prompt: str, user_message: str, model: str) -> tuple[str, str]:
-    """Call Gemini, falling back to GEMINI_FALLBACK_MODEL on 503. Returns (response_text, actual_model)."""
+def _call_gemini(
+    client, system_prompt: str, user_message: str, model: str,
+    on_fallback: Optional[Callable[[str, Exception, str], None]] = None,
+) -> tuple[str, str]:
+    """Call Gemini, falling back to GEMINI_FALLBACK_MODEL on 503. Returns (response_text, actual_model).
+
+    `on_fallback(model, error, fallback)` is called before the fallback is tried.
+    """
     try:
         return _call_gemini_model(client, system_prompt, user_message, model), model
     except ReportDeclined:
@@ -253,6 +259,8 @@ def _call_gemini(client, system_prompt: str, user_message: str, model: str) -> t
     except Exception as e:
         if "503" in str(e) and model != GEMINI_FALLBACK_MODEL:
             print(f"[Stage 5] {model} unavailable, falling back to {GEMINI_FALLBACK_MODEL}...")
+            if on_fallback is not None:
+                on_fallback(model, e, GEMINI_FALLBACK_MODEL)
             return _call_gemini_model(client, system_prompt, user_message, GEMINI_FALLBACK_MODEL), GEMINI_FALLBACK_MODEL
         raise
 
@@ -285,8 +293,14 @@ def _call_claude_model(api_key: str, system_prompt: str, user_message: str, mode
     return text
 
 
-def _call_claude(api_key: str, system_prompt: str, user_message: str, model: str) -> tuple[str, str]:
-    """Call Claude, falling back to Haiku on failure. Returns (response_text, actual_model)."""
+def _call_claude(
+    api_key: str, system_prompt: str, user_message: str, model: str,
+    on_fallback: Optional[Callable[[str, Exception, str], None]] = None,
+) -> tuple[str, str]:
+    """Call Claude, falling back to Haiku on failure. Returns (response_text, actual_model).
+
+    `on_fallback(model, error, fallback)` is called before the fallback is tried.
+    """
     try:
         return _call_claude_model(api_key, system_prompt, user_message, model), model
     except ReportDeclined:
@@ -294,6 +308,8 @@ def _call_claude(api_key: str, system_prompt: str, user_message: str, model: str
     except Exception as e:
         if model != CLAUDE_FALLBACK_MODEL:
             print(f"[Stage 5] {model} failed ({e}), falling back to {CLAUDE_FALLBACK_MODEL}...")
+            if on_fallback is not None:
+                on_fallback(model, e, CLAUDE_FALLBACK_MODEL)
             return _call_claude_model(api_key, system_prompt, user_message, CLAUDE_FALLBACK_MODEL), CLAUDE_FALLBACK_MODEL
         raise
 
@@ -360,9 +376,10 @@ def run(
     model sees and to the report header. With none, both are exactly as before.
 
     A refused or empty result (see ReportDeclined), or one with none of the
-    prompt's sections, is retried once on CLAUDE_FALLBACK_MODEL. When that
-    works, `on_warning` gets one line saying so, also added to the report
-    header. Each chunk and the synthesis pass are checked the same way.
+    prompt's sections, is retried once on CLAUDE_FALLBACK_MODEL. Each chunk
+    and the synthesis pass are checked the same way. When a report is written
+    after that retry, or after a fallback on an API error, `on_warning` gets
+    one line per distinct fallback, also added to the report header.
 
     Returns:
         Path to the written report file.
@@ -406,6 +423,13 @@ def run(
 
     fallback_notes: list[str] = []
 
+    def _note(note: str) -> None:
+        if note not in fallback_notes:  # chunks often fall back the same way
+            fallback_notes.append(note)
+
+    def _api_fallback(model: str, error: Exception, fallback: str) -> None:
+        _note(f"Report model {model} failed ({_describe_failure(error)}); fell back to {fallback}.")
+
     def _checked(result: tuple[str, str]) -> tuple[str, str]:
         text, model = result
         if not (text or "").strip():
@@ -432,17 +456,19 @@ def run(
                 f"No report: {what}, and the retry on {fallback} failed ({_describe_failure(e)})."
             ) from e
         verb = "retried on" if declined.model == fallback else "fell back to"
-        note = f"Report model {what}; {verb} {fallback}."
-        if note not in fallback_notes:
-            fallback_notes.append(note)
+        _note(f"Report model {what}; {verb} {fallback}.")
         return result
 
     def _call(system_prompt: str, user_msg: str) -> tuple[str, str]:
         try:
             if use_claude:
-                return _checked(_call_claude(_api_key, system_prompt, user_msg, analysis_model))
+                return _checked(_call_claude(
+                    _api_key, system_prompt, user_msg, analysis_model, on_fallback=_api_fallback
+                ))
             client = _genai.Client(api_key=_api_key)
-            return _checked(_call_gemini(client, system_prompt, user_msg, analysis_model))
+            return _checked(_call_gemini(
+                client, system_prompt, user_msg, analysis_model, on_fallback=_api_fallback
+            ))
         except ReportDeclined as declined:
             return _retry(declined, system_prompt, user_msg)
 
