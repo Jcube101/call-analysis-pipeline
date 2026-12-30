@@ -410,7 +410,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-326 tests across 11 modules. Covers: that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+328 tests across 11 modules. Covers: that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -536,7 +536,7 @@ call-analysis-pipeline/
 ├── tools/
 │   ├── merge_transcripts.py  # Merge part 1 + part 2 transcript JSONs
 │   └── swap_speakers.py      # Swap two speaker labels in a transcript JSON
-├── tests/                # pytest unit tests (250)
+├── tests/                # pytest unit tests (328)
 ├── prompts/
 │   ├── friend.md              # Analysis prompt for friend conversations
 │   ├── work.md                # Analysis prompt for work conversations
