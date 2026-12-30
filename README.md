@@ -314,7 +314,7 @@ Start the full stack in two terminals:
 
 Before starting it:
 - refuses to start if anything already listens on port 8010, and prints that process's PID, name and command line
-- prints free RAM and commit headroom (RAM + page file), and warns below 6 GB of commit. Windows fails allocations on commit, not on physical RAM (see KNOWN-ISSUES.md). The 6 GB floor, and the "~5.4 GB" in the script's warning, date from batch size 32: Stage 2 now peaks near 4 GB at the default 16. Stage 3 and a whole job have not been re-measured
+- prints free RAM and commit headroom (RAM + page file), and warns below 6 GB of commit. Windows fails allocations on commit, not on physical RAM (see KNOWN-ISSUES.md). The 6 GB floor dates from batch size 32. At the default 16 a whole job peaks at about 4.8 GB (4.71 GB on a 2-minute file, 4.78 GB on a 28-minute one), set by Stage 3; the memory check before Stage 2 covers Stage 2 only
 - uses the global Python 3.12 if present, and checks that it can import `uvicorn` and `fastapi`
 - prints a **memory report**: physical RAM (total and available), commit (limit and free), the size of Windows' `Memory Compression` process if there is one, and the 8 apps holding the most private memory (commit), grouped by name with their process count and RAM in use. Windows keeps compressed pages from other apps in `Memory Compression`, so closing apps frees it indirectly. The report is only information: if it fails, one line says so and the server still starts
 
@@ -409,7 +409,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-307 tests across 10 modules. Covers: the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+310 tests across 10 modules. Covers: the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 

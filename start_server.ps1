@@ -47,11 +47,11 @@ $Port = 8010
 $RepoRoot = $PSScriptRoot
 
 # Commit headroom (RAM + page file) below which a full job is at risk.
-# Measured in KNOWN-ISSUES.md: a job's peak process commit is ~5.4 GB (Stage 2,
-# plus ~100 MB per hour of audio), and Stage 3 fails to load Whisper medium below
-# ~3 GB free. Windows fails allocations on commit, not on physical RAM, so commit
-# is what gets the warning; low physical RAM only triggers the pause below (this
-# machine routinely runs jobs fine at ~1 GB available physical).
+# Measured in KNOWN-ISSUES.md: a job's peak process commit is ~4.8 GB (Stage 3,
+# Stage 2 batch size 16, files up to 28 minutes), and Stage 3 fails to load
+# Whisper medium below ~3 GB free. Windows fails allocations on commit, not on
+# physical RAM, so commit is what gets the warning; low physical RAM only triggers
+# the pause below (this machine routinely runs jobs fine at ~1 GB available).
 $MinFreeCommitGB = 6.0
 
 # Available RAM below which an interactive start waits for Enter, so apps can be
@@ -186,7 +186,7 @@ $freeCommitGB = $os.FreeVirtualMemory / 1MB
 Write-Host ("Memory: {0:N1} GB of {1:N1} GB RAM available; {2:N1} GB commit headroom (RAM + page file)" -f `
     $freePhysGB, $totalPhysGB, $freeCommitGB)
 if ($freeCommitGB -lt $MinFreeCommitGB) {
-    Write-Host ("WARNING: commit headroom is below {0:N0} GB. A full job peaks at ~5.4 GB; Stage 2 or 3 may fail" -f $MinFreeCommitGB) -ForegroundColor Yellow
+    Write-Host ("WARNING: commit headroom is below {0:N0} GB. A full job peaks at ~4.8 GB; Stage 2 or 3 may fail" -f $MinFreeCommitGB) -ForegroundColor Yellow
     Write-Host "         with MemoryError, CUDA out of memory or WinError 1455. Close other apps before running a job." -ForegroundColor Yellow
 }
 
