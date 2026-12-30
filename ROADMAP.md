@@ -101,7 +101,7 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [x] **Sub-modes renamed** — "Analyse Audio" and "Report from Transcript"
 - [x] **Model selector helper text** — explains Claude Haiku vs Sonnet and Gemini Flash vs Pro tradeoffs
 - [x] **Demo tab Markdown rendering fixed**
-- [x] **Unit test suite** — pytest, 4 modules (config, export, api, report), 88 tests, all passing; includes API key leak prevention tests across all output surfaces (now 10 modules, 307 tests — see v1.1)
+- [x] **Unit test suite** — pytest, 4 modules (config, export, api, report), 88 tests, all passing; includes API key leak prevention tests across all output surfaces (now 10 modules, 310 tests — see v1.1)
 - [x] **Integration tests completed manually** — full pipeline on real M4A files, all stages, Claude and Gemini models, two-pass renaming workflow
 - [x] **API tests completed manually** — all endpoints validated: /analyse, /report-from-json, /status, /reconnect, /download/*, WebSocket, disk recovery
 
@@ -143,7 +143,7 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [x] **Stage 2 memory ceiling on long recordings** — was neither VRAM nor the waveform: pyannote fed every embedding to scipy's `linkage`, an O(N²) distance matrix (2.1 GB on a 2h43m file). Fixed by restoring pyannote's own `max_num_embeddings` cap, which its 3.1 config disables, plus reading audio from disk. Peak 7656 → 5670 MB and the 2h43m file now completes 3 of 3 (see [KNOWN-ISSUES.md](KNOWN-ISSUES.md))
 - [x] **Remove `PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128` (2026-10-14)** — it made Stage 2 spill past the 4 GB card into shared memory (embeddings 0:07 → 1:19 on the 2-minute file, CUDA OOM on the 1.72 h file); see KNOWN-ISSUES.md §4
 - [x] **Stage 1–3 progress over the WebSocket** — `phase` / `percent` sub-progress messages (5% / 10 s throttle; `stages/progress.py` for Stages 1 and 3), sent from a single `_progress_sender` thread; Stage 2 prints plain phase lines and a tqdm bar that stays readable in a piped log
-- [x] **Seed pyannote's clustering subsample** — `CLUSTERING_SUBSAMPLE_SEED` makes Stage 2 repeatable on files above the 1000-embedding cap (unseeded runs of one 10-minute file gave 270–283 segments)
+- [x] **Seed pyannote's clustering subsample** — `CLUSTERING_SUBSAMPLE_SEED` makes Stage 2 repeatable on files above the 1000-embedding cap (unseeded runs of one 10-minute file gave 270–283 segments); CLI only for now, see v1.1
 - [x] **Fix the silent re-identification skip under a non-UTF-8 stdout** — Stage 2 printed `≥`, which cp1252 cannot encode; see KNOWN-ISSUES.md §3
 - [x] **Re-identification outcome and warnings** — `stages/reid_outcome.py` (`ok` / `partial` at 1 or more failed segments / `failed`), labels written back in one pass; `warnings` in `complete`, `/reconnect` and `/status`, `job["reid"]`, `metadata.warnings`, `# Warning:` lines in the .txt, `**Warning:**` lines in the Stage 5 report header
 - [x] **Track `tools/merge_transcripts.py`** — merges part 1 + part 2 JSONs and carries both parts' warnings as `Part N: ...`; supersedes the untracked `output/merge_transcripts.py`
@@ -153,7 +153,8 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [x] **Stage 5 speaker identification guidance** — one shared "Identifying speakers" block in every `prompts/*.md`: who-is-who context hints are ground truth, otherwise identify speakers from what they say, "one of them" when unsure, no talk-share numbers when labels are unreliable, one confidence line at the top; the CONTEXT HINTS header now calls the hints authoritative facts
 - [x] **Self-diagnosing memory preflight** — the Stage 2 "not enough memory" error states the commit limit and free commit; the server window, not the browser, lists the top 5 apps by commit; each API job logs `Commit headroom: free X of Y GB` (KNOWN-ISSUES.md §1)
 - [x] **Cut Stage 2 peak memory with a smaller batch size (2026-12-24)** — `DIARIZATION_BATCH_SIZE`, default 16 instead of pyannote's 32: peak process commit 5.53 → 3.97 GB, same speed, identical output; the preflight base follows the batch size (KNOWN-ISSUES.md §1, LEARNINGS.md §24)
-- [x] **Unit tests at 307** — 10 modules: config, export, api, report, models, progress, merge_transcripts, diarize_reid, swap_speakers, memory_preflight
+- [x] **Unit tests at 310** — 10 modules: config, export, api, report, models, progress, merge_transcripts, diarize_reid, swap_speakers, memory_preflight
+- [ ] **Make Stage 2 repeatable under the API server** — uvicorn's WebSocket pings draw from the `random` state Stage 2 seeds; give the clustering subsample its own generator (KNOWN-ISSUES.md §5)
 
 ---
 

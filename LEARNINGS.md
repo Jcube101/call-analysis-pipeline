@@ -680,3 +680,30 @@ Every run produced segments identical to the 32 run on the same file (2 speakers
 - **`empty_cache()` between segmentation and embeddings saves 8–21 MB** and is not used.
 - **Total time is noisy.** The three 10-minute runs at 32 spread over 10 s; embedding time separates settings better.
 
+### Checked on a real recording (2026-12-30)
+
+**Whole-job peak commit, through the API server at 16.** Stage 3 sets it, not Stage 2: 4.71 GB (4824 MB) on a 2-minute file with a Stage 5 report, 4.78 GB (4897 MB) on a 28-minute file without one. Stages 1–2 on the longer file peaked at 3.97 GB (4064 MB). The Stage 2 memory preflight does not cover Stage 3.
+
+**Regression run.** A 28-minute recording first processed at 32 was run again at 16. All 380 transcript segments had identical start, end and speaker (the old raw Stage 2 output was not saved). 375 were identical in text too; the other 5 are small wording changes in low-confidence clips (0.27–0.41 against a 0.51 average; four under 1 s, one of 3 s), with the same audio and segment times. The whole run was 30% slower (19:48 against 15:12) with medians of 56–101 MB of RAM available per stage, and Stage 1, which does not use the batch size, was 2.6x slower as well.
+
+**A/B, Stage 2 alone on that WAV, one process per run, in this order:**
+
+| Run | Batch size | Segmentation | Embeddings | Total | Peak commit | Available RAM at start / min / median | Segments |
+|---|---|---|---|---|---|---|---|
+| 1 | 32 | 6.9 s | 103.6 s | 126.7 s | 5555 MB | 783 / 707 / 862 MB | 528 |
+| 2 | 16 | 8.0 s | 106.6 s | 129.2 s | 4017 MB | 1347 / 698 / 884 MB | 528 |
+| 3 | 32 | 6.3 s | 104.8 s | 131.3 s | 5555 MB | 1510 / 621 / 794 MB | 528 |
+| 4 | 16 | 7.5 s | 107.6 s | 129.1 s | 4018 MB | 1462 / 410 / 834 MB | 528 |
+
+**Conclusion:** all four gave identical segments. 16 was about 4 s (3.7%) slower in segmentation plus embeddings and level in total (two runs each), and about 1.5 GB lower in peak commit. So the batch size explains about 4 s of the regression run's 276 s. That run's Stage 2 took 183 s against about 129 s here; low RAM is the likely cause, but it was not tested on its own.
+
+---
+
+## 25. A seed on the global `random` is not private in a server process (2026-12-30)
+
+**Problem:** Stage 2 gave 528 segments standalone and 530 through the API server, on the same WAV with the same settings.
+
+**Cause:** `diarize.py` calls `random.seed()` and pyannote later calls `random.shuffle()`. In between, uvicorn's WebSocket keepalive ping calls `random.getrandbits(32)` on the same generator, from another thread. Replaying the clustering with 0–10 extra draws gave 526–535 segments.
+
+**Takeaway:** a seed gives repeatability only if nothing else in the process draws from that generator before it is used. Test repeatability in the process that will serve requests, not only from the CLI. Not fixed yet: KNOWN-ISSUES.md §5.
+

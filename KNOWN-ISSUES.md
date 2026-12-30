@@ -62,7 +62,9 @@ instantiates with **`max_num_embeddings = inf`**, so the cap never fires.
 subset with an unseeded `random.shuffle()`, which made Stage 2 vary run to run
 (four runs of a 10-minute excerpt: 272, 272, 283, 270 segments), so `random` is
 now seeded with `CLUSTERING_SUBSAMPLE_SEED` around the call; six seeded runs
-were byte-identical. Measured on the 2h43m file with `num_speakers=2`:
+were byte-identical. That holds for standalone runs, not under the API server
+with a WebSocket connected (§5). Measured on the 2h43m file with
+`num_speakers=2`:
 
 | cap | segments | speaker split | peak |
 |---|---|---|---|
@@ -147,8 +149,60 @@ for at least 145 MB too little there, and 3650 MB at batch 8 (budget 3691 MB,
 full run not measured). Left as is: the default is unaffected, and the cost is
 the old failure (a `MemoryError` mid-run) in a narrow band of free commit.
 
-`start_server.ps1` still warns below 6 GB of commit and says a job peaks at
-~5.4 GB. Both date from batch size 32; a whole job has not been re-measured.
+### Whole-job memory at batch 16
+
+A whole job peaks higher than Stage 2, in Stage 3. Measured through the API
+server:
+
+| file | whole-job peak commit | set by |
+|---|---|---|
+| 2 minutes, with a Stage 5 report | 4.71 GB (4824 MB) | Stage 3 |
+| 28 minutes, without one | 4.78 GB (4897 MB) | Stage 3 |
+
+Stages 1–2 on the 28-minute file peaked at 3.97 GB (4064 MB). **The preflight
+only covers Stage 2.** It asks for about 4.0 GB, so a job can pass it and still
+run short in Stage 3. `start_server.ps1` says a job peaks at ~4.8 GB and still
+warns below 6 GB of commit, a floor that dates from batch size 32. No whole job
+longer than 28 minutes has been measured.
+
+### Regression run on a real recording (2026-12-30)
+
+A 28-minute recording, first processed at batch size 32, was run again through
+the API server at 16.
+
+- All 380 transcript segments had identical start, end and speaker. The raw
+  Stage 2 output of the batch-32 run was not saved, so it could not be compared.
+- 375 of the 380 were identical in text too. The other 5 are small wording
+  changes in low-confidence clips (0.27–0.41 against a 0.51 average; four under
+  1 s, one of 3 s). The clean WAV was byte-identical and the segment times were
+  the same.
+- The whole run took 19:48 against 15:12, **30% slower**, on a machine with very
+  little free RAM (medians of 56–101 MB available per stage). Stage 1, which
+  does not use the batch size, was 2.6x slower too (56 s against 21 s).
+
+The A/B that followed: Stage 2 alone on the same WAV, one process per run, in
+the order shown.
+
+| run | batch | segmentation | embeddings | total | peak commit | available RAM at start / min / median | segments |
+|---|---|---|---|---|---|---|---|
+| 1 | 32 | 6.9 s | 103.6 s | 126.7 s | 5555 MB | 783 / 707 / 862 MB | 528 |
+| 2 | 16 | 8.0 s | 106.6 s | 129.2 s | 4017 MB | 1347 / 698 / 884 MB | 528 |
+| 3 | 32 | 6.3 s | 104.8 s | 131.3 s | 5555 MB | 1510 / 621 / 794 MB | 528 |
+| 4 | 16 | 7.5 s | 107.6 s | 129.1 s | 4018 MB | 1462 / 410 / 834 MB | 528 |
+
+**Conclusion:** the batch size is not what made the regression run slow.
+
+- All four runs gave identical segments.
+- Batch 16 was about 4 s (3.7%) slower in segmentation plus embeddings (medians
+  114.9 s against 110.8 s). Totals were level (129.2 s against 129.0 s), because
+  model load varied from 6 to 12 s. Two runs per size.
+- The regression run lost 276 s overall, and its Stage 2 took 183 s against
+  about 129 s here at the same batch size. Low RAM is the likely cause, but it
+  was not tested on its own, and neither was the batch size under that pressure.
+- Run 1 started with about half the available RAM of the others and was not
+  slower; the medians during the runs were similar.
+
+The 528 here against 530 raw segments in the server run is §5.
 
 ### When the preflight fails: "not enough memory for Stage 2"
 
@@ -419,6 +473,47 @@ WAV afterwards found nothing wrong with it. That link is inferred, not proven.
   `gc.collect` + `empty_cache` + `sleep(3)`) is what frees VRAM for Whisper: the
   reservation falls from 2.90 GB to 0.02 GB, leaving 3.17 GB free before the
   load. Keep it.
+
+---
+
+## 5. Stage 2 is not repeatable under the API server on longer files — OPEN
+
+**Status:** open, found 2026-12-30.
+
+`diarize.py` seeds `random` around the pyannote call so that the clustering
+subsample (above 1000 embeddings) is the same every run. That seeds the
+process-wide generator, and uvicorn draws from the same one: each WebSocket
+keepalive ping calls `random.getrandbits(32)`
+(`websockets_sansio_impl.py`, every 20 s per open connection, uvicorn 0.53.0)
+from the event-loop thread while Stage 2 runs in the worker thread. Pings that
+land between the seed and pyannote's `shuffle()` change which embeddings are
+clustered, and so the segments. How many land depends on how long segmentation
+and embeddings take and how many clients are connected.
+
+Measured on a 28-minute recording, batch 16, 2 speakers. Segmentation and
+embeddings ran once; only the clustering was replayed, with extra
+`random.getrandbits(32)` calls after the seed:
+
+| extra draws | segments | of the 380 transcript segments from the batch-32 server run, start and end found |
+|---|---|---|
+| 0–1 | 528 | 352 |
+| 2–4 | 535 | 369 |
+| 5, 7, 8 | 530 | 380 |
+| 6 | 533 | 372 |
+| 9 | 526 | 354 |
+| 10 | 532 | 353 |
+
+Standalone runs gave 528 all four times. The batch-16 server run logged 530 and
+matched all 380 segments of the batch-32 one, so both very likely landed on draw
+counts that give the same result. That is inferred from the code and the replay;
+the pings were not observed in a running server.
+
+- **Affected:** API server jobs over the cap (roughly any file over 5–6 minutes)
+  with a WebSocket connected, which is how the web UI runs.
+- **Not affected:** the CLI, and files under the cap.
+- **Possible fix, not done:** give pyannote's clustering module its own
+  `random.Random(CLUSTERING_SUBSAMPLE_SEED)` for the length of the call.
+  `shuffle()` is the only thing it uses from `random`.
 
 ---
 
