@@ -487,10 +487,10 @@ keepalive ping calls `random.getrandbits(32)`
 from the event-loop thread while Stage 2 runs in the worker thread. Pings that
 landed between the seed and pyannote's `shuffle()` changed which embeddings were
 clustered, and so the segments. How many landed depended on how long
-segmentation and embeddings took and how many clients were connected. In one
-server process, the old code gave 283 segments on a 10-minute file with 28 pings
-during Stage 2, then 272 with 66. The CLI and files under the cap were not
-affected.
+segmentation and embeddings took and how many clients were connected. A test
+server set to ping every 2 s, to stress this, got 283 segments from the old code
+on a 10-minute file with 28 pings during Stage 2, then 272 with 66, in one
+process. The CLI and files under the cap were not affected.
 
 ### The fix
 
@@ -509,7 +509,8 @@ affected.
 ### Checked
 
 Stages 2–3 from the same clean WAV, accurate mode, 2 speakers, through the API
-server on one machine, with different ping counts:
+server on one machine. The test server pinged every 2 s instead of the default
+20, and repeats had different ping counts:
 
 | file | Stage 2 segments | transcript segments | repeats |
 |---|---|---|---|
@@ -669,10 +670,11 @@ including zero-length, sub-500 ms, EOF-overrun and awkward-frame-count cases.
 **Small wording diffs in low-confidence segments** were normal between runs
 until 2026-12-30: three consecutive runs of the *unmodified* old code on the
 same 1.4 s window produced three different texts ("Okay. I'm through." / "I'm
-through." / "I'm through. I'm through. But.", confidence 0.27-0.36). That is
-Whisper's temperature-fallback sampling, now seeded (§5), so repeat runs of the
-same input match. Still expect such diffs when the code or the segments differ,
-and when comparing with a transcript made before the seed.
+through." / "I'm through. I'm through. But.", confidence 0.27-0.36). That was
+very likely Whisper's temperature-fallback sampling, now seeded (§5): repeat
+runs of the same input matched in every check since. Still expect such diffs
+when the code or the segments differ, and when comparing with a transcript made
+before the seed.
 
 **One deliberate behaviour difference**, confined to `--skip-preprocess` with a
 WAV that did not come from Stage 1: if the input is not 16 kHz, `_WavReader`

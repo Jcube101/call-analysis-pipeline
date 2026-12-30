@@ -366,6 +366,7 @@ Unit tests live in `tests/`:
 - `tests/test_models.py` — model registry shape, legacy ID remapping (with log line), unknown-value fallback, provider lookup
 - `tests/test_diarize_reid.py` — Stage 2 speaker re-identification outcome: ok, partial, failed (scikit-learn missing, exception before extraction, unreadable WAV, too few usable segments, clustering exception), the all-or-nothing label write-back, the fewer-speakers warning, and the non-UTF-8 stdout regression
 - `tests/test_memory_preflight.py` — the Stage 2 memory preflight: the error holds the estimate, commit limit, free commit and advice only; the top 5 apps by commit (grouped by name ignoring case and `.exe`, own process excluded) go to stdout; silent pass with no process listing; a failing lister, unencodable name or broken stdout never masking the error; the base estimate for each batch size; `_apply_batch_size()` with a stub pipeline; and two Windows-only checks of the real ctypes queries. `tests/test_api.py` covers the `Commit headroom` job-start line (with the Stage 2 estimate) and that app names reach no client-visible path
+- `tests/test_seeds.py` — `PIPELINE_SEED` is applied to pyannote's clustering and before every Whisper model load (see the third exception below)
 
 Run with: `pytest tests/ -v`
 
