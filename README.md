@@ -1,6 +1,6 @@
 # Call Analysis Pipeline
 
-A Python pipeline that takes a recorded conversation and produces a clean, speaker-diarized, timestamped transcript and an AI-generated analysis report. Runs fully locally with GPU acceleration (report generation uses the Claude API by default, with Gemini as an alternative).
+A Python pipeline that takes a recorded conversation and produces a clean, speaker-diarized, timestamped transcript and an AI-generated analysis report. Audio processing and transcription run locally with GPU acceleration; Stage 5 reports use the Claude API (default) or the Gemini API.
 
 **Status: v1.0 — fully functional and tested end-to-end (GPU, Windows 11, GTX 1650). Validated on recordings up to 3h42m (one measured run on this hardware, not a guarantee; see [Integration tests](#integration-tests-manual-completed)). Includes speaker re-identification and speaker name mapping.**
 

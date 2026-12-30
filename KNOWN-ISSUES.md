@@ -560,6 +560,12 @@ mocked SDK responses only: no real refusal has been triggered. The section check
 the 53 reports on disk and rejected none of them; none was a `work_interview` or
 `user_interview` report.
 
+An API error that moves Stage 5 to its fallback model is reported too (PR #63): when the fallback
+writes the report, "Report model X failed (reason); fell back to Y." goes to `warnings` and the
+report header. The web page (job-joseph PR #12) shows a "Report not generated" notice with the
+server's reason, in both modes, and a separate notice when the report came from a fallback model
+or a second attempt. Neither is filed under the speaker-label warning.
+
 ### What is still not covered
 
 - **After a server restart the reason is gone.** `report_error` and the warning live in the
@@ -571,9 +577,8 @@ the 53 reports on disk and rejected none of them; none was a `work_interview` or
   not checked.
 - **Other Stage 5 errors still fail the job.** An API error on both models, or truncation,
   sends `error` over the WebSocket without the transcript (it is on disk and downloadable).
-- **The web UI (job-joseph repo) was not changed.** Its warnings box is titled "speaker
-  labels may be less accurate" whatever the warning says, and in Report from Transcript mode
-  a job with no report shows "No output received" without the reason.
+  In a full run the web page then gets the transcript from `/reconnect` and shows it with the
+  error as the reason.
 
 ---
 
