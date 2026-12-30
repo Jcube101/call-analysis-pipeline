@@ -226,3 +226,38 @@ def test_diarization_batch_size_line_is_printed_once_per_process(monkeypatch, ca
 
     assert Settings().diarization_batch_size == 16
     assert capsys.readouterr().out == ""
+
+
+# ---------------------------------------------------------------------------
+# PIPELINE_SEED
+# ---------------------------------------------------------------------------
+
+def _seed_from(monkeypatch, capsys, value):
+    """(seed, lines printed) for one env value; None means unset."""
+    if value is None:
+        monkeypatch.delenv("PIPELINE_SEED", raising=False)
+    else:
+        monkeypatch.setenv("PIPELINE_SEED", value)
+    monkeypatch.setattr(config, "_printed_once", set())
+    capsys.readouterr()
+    settings = Settings()
+    lines = [l for l in capsys.readouterr().out.splitlines() if "PIPELINE_SEED" in l]
+    return settings.pipeline_seed, lines
+
+
+@pytest.mark.parametrize("value, expected", [(None, 0), ("", 0), ("   ", 0), ("0", 0),
+                                             ("7", 7), (" 42 ", 42),
+                                             ("4294967295", 4294967295)])
+def test_pipeline_seed_is_parsed_silently(monkeypatch, capsys, value, expected):
+    assert _seed_from(monkeypatch, capsys, value) == (expected, [])
+
+
+# 2**32 and up: ctranslate2 takes a 32-bit seed and raises on anything larger,
+# which would fail a job in Stage 3 after Stage 2 had finished.
+@pytest.mark.parametrize("value", ["-1", "abc", "1.5", "4294967296"])
+def test_invalid_pipeline_seed_is_0_with_one_line(monkeypatch, capsys, value):
+    assert _seed_from(monkeypatch, capsys, value) == (
+        0,
+        [f"[config] Warning: PIPELINE_SEED {ascii(value)} is not a whole "
+         "number from 0 to 4294967295; using 0."],
+    )

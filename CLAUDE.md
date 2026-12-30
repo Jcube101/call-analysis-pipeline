@@ -210,6 +210,7 @@ segmentation pass, and only the embedding crops avoid residency.
 | `WORD_TIMESTAMPS` | No | `true` / `1` to include per-word timestamps in JSON (~10–15% overhead) |
 | `RELEASE_WHISPER_AFTER_JOB` | No | API server only. Default on: free the Whisper model after each job. `0` / `false` / `no` / `off` holds it until the server exits (pre-2026-10-14 behaviour). |
 | `DIARIZATION_BATCH_SIZE` | No | Stage 2 batch size for both pyannote models, a whole number of 1 or more (default: `16`). Missing or invalid means 16, with one log line. `32` is pyannote's configured value (~1.5 GB more peak memory); 8 and 4 are slower. |
+| `PIPELINE_SEED` | No | Seed for both random steps: the subsample Stage 2 clusters above 1000 embeddings (a private generator for pyannote's clustering) and Whisper's temperature-fallback sampling (`ctranslate2.set_random_seed`, before each model load). A whole number from 0 to 4294967295 (ctranslate2 raises above that; default: `0`). Invalid means 0, with one log line. |
 | `CUDA_LAUNCH_BLOCKING` | No | Set to `1` when using PyTorch 2.5.x — fixes `torch.vmap` CUDA dispatch in pyannote wespeaker fbank (Stage 2). Adds ~10–15% latency to Stage 2, no effect on Stage 3. Without it, Stage 2 crashes with `RuntimeError: CUDA error: unknown error`. |
 
 ## Dependencies and install order

@@ -17,6 +17,8 @@ load_dotenv()
 VALID_CONTEXTS = {"friend", "work", "interview", "work_interview", "user_interview", "date", "public_interview"}
 VALID_TRANSCRIPTION_MODES = {"fast", "accurate"}
 DEFAULT_DIARIZATION_BATCH_SIZE = 16
+DEFAULT_PIPELINE_SEED = 0
+_MAX_PIPELINE_SEED = 2**32 - 1  # ctranslate2 takes a 32-bit seed and raises above it
 
 # Lines already printed. api.py builds Settings() twice (at import and again when
 # the server starts), and one problem should give one log line.
@@ -50,6 +52,23 @@ def _parse_diarization_batch_size(raw: str) -> int:
     return value
 
 
+def _parse_pipeline_seed(raw: str) -> int:
+    """PIPELINE_SEED as a whole number from 0 to 2**32 - 1, else the default."""
+    if not raw.strip():
+        return DEFAULT_PIPELINE_SEED
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if not 0 <= value <= _MAX_PIPELINE_SEED:
+        _print_once(
+            f"[config] Warning: PIPELINE_SEED {ascii(raw)} is not a whole "
+            f"number from 0 to {_MAX_PIPELINE_SEED}; using {DEFAULT_PIPELINE_SEED}."
+        )
+        return DEFAULT_PIPELINE_SEED
+    return value
+
+
 @dataclass
 class Settings:
     # Secrets. repr=False because the repr ends up in error messages and test
@@ -74,6 +93,11 @@ class Settings:
     # Read from DIARIZATION_BATCH_SIZE; an int once __post_init__ has run.
     # pyannote's config says 32; 16 peaks about 1.5 GB lower at the same speed.
     diarization_batch_size: Optional[int] = field(default=None)
+
+    # Seed for every random step: the subsample Stage 2 clusters on longer files
+    # and Whisper's sampled retries. Read from PIPELINE_SEED; an int once
+    # __post_init__ has run.
+    pipeline_seed: Optional[int] = field(default=None)
 
     # Whisper model size — "tiny", "base", "small", "medium", "large"
     whisper_model: str = field(default_factory=lambda: os.getenv("WHISPER_MODEL", "medium"))
@@ -120,6 +144,9 @@ class Settings:
             self.diarization_batch_size = _parse_diarization_batch_size(
                 os.getenv("DIARIZATION_BATCH_SIZE", "")
             )
+
+        if self.pipeline_seed is None:
+            self.pipeline_seed = _parse_pipeline_seed(os.getenv("PIPELINE_SEED", ""))
 
         # Normalise and validate context
         self.context = self.context.strip().lower()

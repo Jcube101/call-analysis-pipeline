@@ -136,6 +136,7 @@ Edit `.env` and fill in:
 - `WORD_TIMESTAMPS` — `true` to include per-word timestamps in JSON output (off by default; ~10-15% overhead)
 - `RELEASE_WHISPER_AFTER_JOB` — API server only. On by default: the Whisper model is freed after each job. `0` keeps it loaded until the server exits
 - `DIARIZATION_BATCH_SIZE` — Stage 2 batch size, a whole number of 1 or more (default: `16`). Missing or invalid values mean 16, with one log line. See below
+- `PIPELINE_SEED` — seed for the pipeline's random steps (the subsample Stage 2 clusters on longer files, and Whisper's retries on unclear audio), a whole number from 0 to 4294967295 (default: `0`). The same audio, settings and seed give the same transcript; another value can move some segment boundaries or reword unclear clips. An invalid value means 0, with one log line
 
 #### Stage 2 batch size
 

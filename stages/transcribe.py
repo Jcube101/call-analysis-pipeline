@@ -31,6 +31,7 @@ import math
 import os
 from typing import Optional
 
+import ctranslate2
 import numpy as np
 import soundfile as sf
 from faster_whisper import WhisperModel
@@ -333,6 +334,10 @@ def run(
     wt_note = " + word timestamps" if word_timestamps else ""
     print(f"\n[Stage 3] Loading faster-whisper '{model_name}' on {device} (downloads on first run)...")
     global _active_model
+    # When a segment decodes badly, faster-whisper retries it at a higher
+    # temperature, which samples at random. Seeded before each load: ctranslate2
+    # creates its generator once per worker thread, and a new model has new ones.
+    ctranslate2.set_random_seed(settings.pipeline_seed)
     model = WhisperModel(model_name, device=device, compute_type=compute_type)
     _active_model = model  # held until release_model() (API, after the job) or process exit
     print(f"[Stage 3] Model loaded. Running in '{mode}' mode{wt_note} on {len(segments)} segment(s)...")
