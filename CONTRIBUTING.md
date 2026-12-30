@@ -35,6 +35,10 @@ cp .env.example .env
 
 Fill in `.env`. Running the pipeline needs `HUGGINGFACE_TOKEN`, and reports need `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`. The comments in [.env.example](.env.example) explain each setting. **Never commit `.env`.**
 
+The token's account must have accepted the license for both [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1) and [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0). A missing acceptance or an invalid token stops Stage 2; [README.md](README.md#configure-environment) lists the error for each.
+
+On the Gemini free tier, Google may use prompts and responses to improve its products, and human reviewers may read them ([terms](https://aistudio.google.com/docs/terms)). For recordings with private or sensitive content, use a paid key or a Claude model.
+
 The maintainer's Windows machine uses a global Python 3.12 instead of a venv (see [CLAUDE.md](CLAUDE.md)).
 
 ## Tests
