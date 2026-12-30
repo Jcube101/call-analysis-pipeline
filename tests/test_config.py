@@ -1,6 +1,10 @@
 """Tests for config.py — Settings dataclass and validation."""
 
+import ast
+from pathlib import Path
+
 import pytest
+from dotenv import dotenv_values
 
 import config
 from config import Settings, VALID_CONTEXTS
@@ -261,3 +265,54 @@ def test_invalid_pipeline_seed_is_0_with_one_line(monkeypatch, capsys, value):
         [f"[config] Warning: PIPELINE_SEED {ascii(value)} is not a whole "
          "number from 0 to 4294967295; using 0."],
     )
+
+
+# ---------------------------------------------------------------------------
+# .env.example and config.py name the same settings. .env is never opened.
+# ---------------------------------------------------------------------------
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Listed in .env.example although config.py does not read it: PyTorch does, and
+# without it Stage 2 crashes on torch 2.5.x. api.py has a fallback; the CLI
+# relies on .env.
+_READ_BY_LIBRARIES = {"CUDA_LAUNCH_BLOCKING"}
+
+
+def _settings_config_reads() -> set:
+    """Every environment variable name config.py reads.
+
+    Parsed rather than searched for, so names inside error messages and
+    comments do not count.
+    """
+    names = set()
+    tree = ast.parse((_REPO_ROOT / "config.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in (
+            "os.getenv", "os.environ.get",
+        ):
+            key = node.args[0]
+        elif isinstance(node, ast.Subscript) and ast.unparse(node.value) == "os.environ":
+            key = node.slice
+        else:
+            continue
+        assert isinstance(key, ast.Constant), (
+            f"config.py line {node.lineno} reads a variable whose name is not a "
+            "literal, so this check cannot see it"
+        )
+        names.add(key.value)
+    return names
+
+
+def _settings_in_env_example() -> set:
+    return set(dotenv_values(_REPO_ROOT / ".env.example", encoding="utf-8"))
+
+
+def test_env_example_lists_every_setting_config_reads():
+    missing = _settings_config_reads() - _settings_in_env_example()
+    assert not missing, f"read by config.py, not in .env.example: {sorted(missing)}"
+
+
+def test_env_example_lists_nothing_config_does_not_read():
+    extra = _settings_in_env_example() - _settings_config_reads() - _READ_BY_LIBRARIES
+    assert not extra, f"in .env.example, not read by config.py: {sorted(extra)}"
