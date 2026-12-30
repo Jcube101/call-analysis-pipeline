@@ -223,7 +223,7 @@ Supports both Anthropic Claude (`claude-*` models) and Google Gemini (`gemini-*`
 | Chunking | Transcripts >500k chars split into overlapping chunks; partial reports synthesised in a second API call |
 | Output | `output/<name>_<YYYYMMDD_HHMMSS>_report.md` — header includes source, context, speakers, actual model used, and timestamp |
 | Terminal preview | First 20 lines of the report are printed after Stage 5 completes |
-| Fallback | Claude models fall back to `claude-haiku-5-5` on failure; Gemini models fall back to `gemini-helium` on 503 |
+| Fallback | Claude models fall back to `claude-haiku-5-5` on failure; Gemini models fall back to `gemini-helium` on 503. A report written after a fallback carries a `Report model ... failed (...); fell back to ...` warning |
 | Truncation | A response stopped by the output token limit raises an error rather than writing a truncated report |
 | Refused or empty | A Claude `refusal`, a Gemini safety-type finish or blocked prompt, empty text, or a report with none of the prompt's sections is never saved. It is retried once on `claude-haiku-5-5`, per call, so chunks and synthesis are covered. Success adds a warning; failure raises `ReportUnavailable` and writes no file |
 | Warnings | `run(warnings=...)` adds `Warning:` lines to the metadata block the model sees and `**Warning:** ...` lines to the report header after `**Generated:**`; with no warnings both are unchanged. `--from-json` and `/report-from-json` take them from the uploaded file's `metadata.warnings` |

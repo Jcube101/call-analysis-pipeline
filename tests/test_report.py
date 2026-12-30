@@ -544,12 +544,15 @@ def _fake_claude(monkeypatch, *responses):
 
 
 def _fake_gemini(monkeypatch, *responses):
-    """generate_content returns these in order. Returns the models asked."""
+    """generate_content returns (or raises) these in order. Returns the models asked."""
     queue, models = list(responses), []
 
     def generate_content(**kwargs):
         models.append(kwargs["model"])
-        return queue.pop(0)
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     genai = MagicMock()
     genai.Client.return_value.models.generate_content.side_effect = generate_content
@@ -761,8 +764,10 @@ def test_selected_haiku_is_retried_once(tmp_path, sample_segments, monkeypatch):
 
 def test_haiku_is_not_asked_twice_after_an_api_error_fallback(tmp_path, sample_segments, monkeypatch):
     requests = _fake_claude(monkeypatch, RuntimeError("boom"), _refusal())
+    notes = []
     with pytest.raises(report.ReportUnavailable) as exc:
-        _run_checked(tmp_path, sample_segments)
+        _run_checked(tmp_path, sample_segments, notes=notes)
+    assert notes == []
     assert str(exc.value) == (
         f"No report: {_HAIKU} declined or returned nothing (refusal) after {_SONNET} failed."
     )
@@ -838,3 +843,126 @@ def test_synthesis_without_sections_falls_back(tmp_path, long_segments, monkeypa
     _run_checked(tmp_path, long_segments, notes=[])
     assert [r["model"] for r in requests][-1] == _HAIKU
     assert "Keep the section headings" in requests[2]["system"]
+
+
+# ---------------------------------------------------------------------------
+# A fallback after an API error is reported to the client
+# ---------------------------------------------------------------------------
+
+_SECRET = "req_123 secret-detail"
+
+
+def _claude_api_error(status=529):
+    import anthropic
+
+    return anthropic.InternalServerError(
+        _SECRET, response=MagicMock(status_code=status), body=None
+    )
+
+
+def _gemini_503():
+    from google.genai import errors
+
+    return errors.ServerError(
+        503, {"error": {"code": 503, "message": _SECRET, "status": "UNAVAILABLE"}}
+    )
+
+
+def _failed(model, reason, fallback):
+    return f"Report model {model} failed ({reason}); fell back to {fallback}."
+
+
+_CLAUDE_FAILED = _failed(_SONNET, "InternalServerError 529", _HAIKU)
+_GEMINI_FAILED = _failed("gemini-4-carbon", "ServerError 503", "gemini-helium")
+
+
+def test_claude_api_error_fallback_is_reported(tmp_path, sample_segments, monkeypatch):
+    requests = _fake_claude(monkeypatch, _claude_api_error(), _claude_text(_GOOD))
+    notes = []
+    content = _read(_run_checked(tmp_path, sample_segments, notes=notes))
+
+    assert [r["model"] for r in requests] == [_SONNET, _HAIKU]
+    assert notes == [_CLAUDE_FAILED]
+    assert f"**Warning:** {_CLAUDE_FAILED}  " in content
+    assert f"**Model:** {_HAIKU}  " in content
+    assert "secret-detail" not in content
+
+
+@pytest.mark.parametrize("first,reason", [
+    (RuntimeError(_SECRET), "RuntimeError"),
+    (_claude_message([_block("text", "Half a rep")], "max_tokens"),
+     "output cut off at the token limit"),
+], ids=["no-status", "truncated"])
+def test_claude_fallback_reason_holds_no_error_text(tmp_path, sample_segments, monkeypatch, first, reason):
+    _fake_claude(monkeypatch, first, _claude_text(_GOOD))
+    notes = []
+    _run_checked(tmp_path, sample_segments, notes=notes)
+    assert notes == [_failed(_SONNET, reason, _HAIKU)]
+
+
+def test_gemini_503_fallback_is_reported(tmp_path, sample_segments, monkeypatch):
+    models = _fake_gemini(monkeypatch, _gemini_503(), _gemini(_GOOD))
+    notes = []
+    content = _read(
+        _run_checked(tmp_path, sample_segments, model="gemini-4-carbon", notes=notes)
+    )
+
+    assert models == ["gemini-4-carbon", "gemini-helium"]
+    assert notes == [_GEMINI_FAILED]
+    assert f"**Warning:** {_GEMINI_FAILED}  " in content
+    assert "**Model:** gemini-helium  " in content
+    assert "secret-detail" not in content
+
+
+def test_claude_chunked_fallbacks_are_reported_once(tmp_path, long_segments, monkeypatch):
+    """Both chunks and the synthesis pass fail the same way."""
+    requests = _fake_claude(
+        monkeypatch,
+        *(item for _ in range(3) for item in (_claude_api_error(), _claude_text(_GOOD))),
+    )
+    notes = []
+    content = _read(_run_checked(tmp_path, long_segments, notes=notes))
+    assert len(requests) == 6
+    assert notes == [_CLAUDE_FAILED]
+    assert content.count(_CLAUDE_FAILED) == 1
+
+
+def test_gemini_chunked_fallbacks_are_reported_once(tmp_path, long_segments, monkeypatch):
+    models = _fake_gemini(
+        monkeypatch,
+        *(item for _ in range(3) for item in (_gemini_503(), _gemini(_GOOD))),
+    )
+    notes = []
+    content = _read(
+        _run_checked(tmp_path, long_segments, model="gemini-4-carbon", notes=notes)
+    )
+    assert len(models) == 6
+    assert notes == [_GEMINI_FAILED]
+    assert content.count(_GEMINI_FAILED) == 1
+
+
+@pytest.mark.parametrize("helium", [
+    _gemini(), _gemini("I cannot help with that."),
+], ids=["empty", "no-sections"])
+def test_gemini_fallback_that_declines_reports_both_steps(tmp_path, sample_segments, monkeypatch, helium):
+    _fake_gemini(monkeypatch, _gemini_503(), helium)
+    _fake_claude(monkeypatch, _claude_text(_GOOD))
+    notes = []
+    _run_checked(tmp_path, sample_segments, model="gemini-4-carbon", notes=notes)
+    assert len(notes) == 2
+    assert notes[0] == _GEMINI_FAILED
+    assert notes[1].startswith("Report model gemini-helium declined or returned nothing (")
+    assert notes[1].endswith(f"; fell back to {_HAIKU}.")
+
+
+@pytest.mark.parametrize("model", [_SONNET, "gemini-4-carbon"])
+def test_fallback_that_also_errors_reports_nothing(tmp_path, sample_segments, monkeypatch, model):
+    """The error propagates as before; there is no report to attach a note to."""
+    _fake_claude(monkeypatch, _claude_api_error(), _claude_api_error())
+    _fake_gemini(monkeypatch, _gemini_503(), _gemini_503())
+    notes = []
+    with pytest.raises(Exception, match="secret-detail"):
+        _run_checked(tmp_path, sample_segments, model=model, notes=notes)
+    assert notes == []
+    assert _saved_reports(tmp_path) == []
+
