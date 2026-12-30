@@ -103,6 +103,17 @@ def test_repr_contains_no_secret_values(monkeypatch, env_var, attr):
     assert "sentinel-secret-value" not in repr(s)
 
 
+def test_validate_for_diarization_names_both_gated_models():
+    """Stage 2 needs the license accepted on two models, so the error names both."""
+    s = Settings()
+    s.huggingface_token = ""
+    with pytest.raises(EnvironmentError, match="HUGGINGFACE_TOKEN") as raised:
+        s.validate_for_diarization()
+    message = str(raised.value)
+    assert "https://huggingface.co/pyannote/speaker-diarization-3.1" in message
+    assert "https://huggingface.co/pyannote/segmentation-3.0" in message
+
+
 def test_validate_for_report_raises_without_gemini_key(monkeypatch):
     """validate_for_report() raises EnvironmentError if GEMINI_API_KEY not set for gemini model."""
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)

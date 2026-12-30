@@ -214,8 +214,9 @@ class Settings:
             raise EnvironmentError(
                 "HUGGINGFACE_TOKEN is not set in .env.\n"
                 "1. Get a token at https://huggingface.co/settings/tokens\n"
-                "2. Accept the model license at "
-                "https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+                "2. With the same account, accept the model license for both:\n"
+                "   https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+                "   https://huggingface.co/pyannote/segmentation-3.0\n"
                 "3. Add HUGGINGFACE_TOKEN=<your-token> to your .env file"
             )
 
