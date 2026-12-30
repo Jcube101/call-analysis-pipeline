@@ -684,7 +684,7 @@ Every run produced segments identical to the 32 run on the same file (2 speakers
 
 **Whole-job peak commit, through the API server at 16.** Stage 3 sets it, not Stage 2: 4.71 GB (4824 MB) on a 2-minute file with a Stage 5 report, 4.78 GB (4897 MB) on a 28-minute file without one. Stages 1–2 on the longer file peaked at 3.97 GB (4064 MB). The Stage 2 memory preflight does not cover Stage 3.
 
-**Regression run.** A 28-minute recording first processed at 32 was run again at 16. All 380 transcript segments had identical start, end and speaker (the old raw Stage 2 output was not saved). 375 were identical in text too; the other 5 are small wording changes in low-confidence clips (0.27–0.41 against a 0.51 average; four under 1 s, one of 3 s), with the same audio and segment times. The whole run was 30% slower (19:48 against 15:12) with medians of 56–101 MB of RAM available per stage, and Stage 1, which does not use the batch size, was 2.6x slower as well.
+**Regression run.** A 28-minute recording first processed at 32 was run again at 16 (the 32 transcript has since been replaced as the baseline: §25). All 380 transcript segments had identical start, end and speaker (the old raw Stage 2 output was not saved). 375 were identical in text too; the other 5 are small wording changes in low-confidence clips (0.27–0.41 against a 0.51 average; four under 1 s, one of 3 s), with the same audio and segment times. The whole run was 30% slower (19:48 against 15:12) with medians of 56–101 MB of RAM available per stage, and Stage 1, which does not use the batch size, was 2.6x slower as well.
 
 **A/B, Stage 2 alone on that WAV, one process per run, in this order:**
 
@@ -703,7 +703,15 @@ Every run produced segments identical to the 32 run on the same file (2 speakers
 
 **Problem:** Stage 2 gave 528 segments standalone and 530 through the API server, on the same WAV with the same settings.
 
-**Cause:** `diarize.py` calls `random.seed()` and pyannote later calls `random.shuffle()`. In between, uvicorn's WebSocket keepalive ping calls `random.getrandbits(32)` on the same generator, from another thread. Replaying the clustering with 0–10 extra draws gave 526–535 segments.
+**Cause:** `diarize.py` called `random.seed()` and pyannote later called `random.shuffle()`. In between, uvicorn's WebSocket keepalive ping calls `random.getrandbits(32)` on the same generator, from another thread. Replaying the clustering with 0–10 extra draws gave 526–535 segments.
 
-**Takeaway:** a seed gives repeatability only if nothing else in the process draws from that generator before it is used. Test repeatability in the process that will serve requests, not only from the CLI. Not fixed yet: KNOWN-ISSUES.md §5.
+**Fix:** pyannote's clustering module gets its own `random.Random(PIPELINE_SEED)`, which the pings cannot reach. The same setting seeds ctranslate2 before Whisper loads: its temperature-fallback retries sample at random, and repeats still differed in one unclear clip until that was seeded too. The repeat checks are in KNOWN-ISSUES.md §5.
+
+**Takeaway:** a seed gives repeatability only if nothing else in the process draws from that generator before it is used. Give a library its own generator rather than seeding the shared one, and test repeatability in the process that will serve requests, not only from the CLI.
+
+### Why the 380-segment baseline was replaced
+
+The 28-minute recording used for the regression run (§24) had a reference transcript of 380 segments, from its original batch-32 job. That job ran through the API server, and the WebSocket pings had shifted its clustering. Replaying the old code with 5, 7 or 8 pings' worth of draws reproduces the start and end of all 380 segments; with none, which is what the CLI gave and the fixed code gives, only 352. The old job's pings were never counted and its raw Stage 2 output was not saved, so this rests on the replay.
+
+The new baseline has 386 segments. It was run twice, in separate server processes with 62 and 198 pings during Stage 2, with identical Stage 2 output and transcript. Of the old 380 segments, 349 are unchanged, 28 have different boundaries (the ping shift) and 3 differ only in text, probably because Whisper's retries were unseeded then. More than 98% of words match, and speakers agree on 99.7% of the old transcript's speech time. Which transcript is more accurate was not checked. Both are kept locally in `output/` (gitignored), the new one with its raw Stage 2 output.
 
