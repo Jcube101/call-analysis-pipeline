@@ -263,7 +263,7 @@ See Learning #3. On Windows, `pip install -r requirements.txt` without pre-insta
 from google import genai
 
 client = genai.Client(api_key=api_key)
-response = client.models.generate_content(model="gemini-3.8-flash", contents=prompt)
+response = client.models.generate_content(model="gemini-helium", contents=prompt)
 return response.text
 ```
 
@@ -407,7 +407,7 @@ This two-pass approach is more reliable than trying to engineer perfect automati
 
 ### Claude API is the default provider
 
-As of v1.1, Stage 5 defaults to `claude-haiku-5-5` via the Anthropic SDK (v1.0 used `claude-haiku-4-5-20251001`). Claude models fall back to Haiku on any failure. Gemini models are still supported and fall back to Flash on 503.
+Stage 5 defaults to `claude-sonnet-5-6` via the Anthropic SDK (v1.0 used `claude-haiku-4-5-20251001`, v1.1 `claude-haiku-5-5`). Claude models fall back to Haiku on any failure. Gemini models are still supported and fall back to `gemini-helium` on 503.
 
 ### Gemini HttpOptions timeout was incorrectly configured
 
@@ -445,10 +445,10 @@ Log which model actually ran so failures are diagnosable. The report markdown he
 
 Observed with the v1.0 models; the current IDs are their successors (see section 23).
 
-- **Claude Haiku** (now `claude-haiku-5-5`) — default, fast, cost-effective, reliable. Good for most conversations.
-- **Claude Sonnet** (now `claude-sonnet-5-5`) — deeper analysis, better for complex or high-stakes conversations.
-- **Gemini Flash** (now `gemini-3.8-flash`) — reliable, handles transcripts of any length, completes in under 30 s.
-- **Gemini Pro** (was `gemini-3.1-pro-preview`, now `gemini-4-argon`) — deeper analysis on short calls; the 3.1 Pro preview was unreliable on long transcripts and under high API demand. Argon has not yet been tested on long transcripts.
+- **Claude Haiku** (now `claude-haiku-5-5`) — the default until 2026-12-30; fast, cost-effective, reliable. Good for most conversations.
+- **Claude Sonnet** (now `claude-sonnet-5-6`, the default) — deeper analysis, better for complex or high-stakes conversations.
+- **Gemini Flash** (now `gemini-helium`) — Flash was reliable, handled transcripts of any length and completed in under 30 s. Helium has not yet been tested on long transcripts.
+- **Gemini Pro** (was `gemini-3.1-pro-preview`, now `gemini-4-carbon`) — deeper analysis on short calls; the 3.1 Pro preview was unreliable on long transcripts and under high API demand. Carbon has not yet been tested on long transcripts.
 
 ---
 
@@ -513,7 +513,7 @@ Never write to the real `output/` directory in tests. Use pytest's `tmp_path` fi
 
 ### pytest-mock and unittest.mock are sufficient for API mocking
 
-Patch `stages.report._call_gemini` / `stages.report._call_claude` or the `_model` variants rather than the SDK itself. This keeps tests stable against SDK version changes. When testing `report.run()`, pass `analysis_model="gemini-3.8-flash"` explicitly to test the Gemini path (default is now Claude).
+Patch `stages.report._call_gemini` / `stages.report._call_claude` or the `_model` variants rather than the SDK itself. This keeps tests stable against SDK version changes. When testing `report.run()`, pass `analysis_model="gemini-helium"` explicitly to test the Gemini path (default is now Claude).
 
 ### FastAPI TestClient for API tests
 
@@ -715,3 +715,22 @@ The 28-minute recording used for the regression run (§24) had a reference trans
 
 The new baseline has 386 segments. It was run twice, in separate server processes, with identical Stage 2 output and transcript; the test server pinged every 2 s instead of 20 to stress this, and 62 and 198 pings landed during Stage 2. Of the old 380 segments, 349 are unchanged, 28 have different boundaries (the ping shift) and 3 differ only in text, probably because Whisper's retries were unseeded then. More than 98% of words match, and speakers agree on 99.7% of the old transcript's speech time. Which transcript is more accurate was not checked. Both are kept locally in `output/` (gitignored), the new one with its raw Stage 2 output.
 
+---
+
+## 26. Refreshing Stage 5 models (2026-12-30)
+
+### A call that succeeds may not be running the model you named
+
+`gemini-4-argon` was still listed by `client.models.list()` and still accepted calls after it was retired, but `response.model_version` said `gemini-4-carbon`. Check the served model, not only that the call succeeded. The same applies to a report: `_call_claude` falls back to Haiku on any exception and the job still completes, so a test of a new Claude model has to read the `**Model:**` header.
+
+### Removing a model means remapping it in two places
+
+The frontend remapped old IDs only from the old `cap_gemini_model` key. A removed model saved under the current `cap_analysis_model` key would have silently become the default, moving a Gemini user to Claude. Both keys now go through the frontend's map, and `LEGACY_ALIASES` covers clients that send the ID anyway.
+
+### A new default does not reach a returning browser
+
+The page writes the selected model to `localStorage` on load, so a browser that has opened it has a saved model and keeps it while that model is listed. A saved Haiku is indistinguishable from a chosen one, so it was left alone.
+
+### Gemini 4 Carbon has no free tier
+
+Google's pricing page lists a free tier for Helium and none for Carbon.

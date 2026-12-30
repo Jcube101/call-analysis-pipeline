@@ -126,7 +126,7 @@ def test_model_fallback_on_503():
             fallback_response.text,
         ]
         text, actual_model = _call_gemini(
-            mock_client, "system", "user", "gemini-4-argon"
+            mock_client, "system", "user", "gemini-4-carbon"
         )
 
     assert actual_model == GEMINI_FALLBACK_MODEL
@@ -143,13 +143,13 @@ def test_model_fallback_not_triggered_on_other_errors():
     with patch("stages.report._call_gemini_model") as mock_call:
         mock_call.side_effect = Exception("400 BAD REQUEST: invalid api key")
         with pytest.raises(Exception, match="400 BAD REQUEST"):
-            _call_gemini(mock_client, "system", "user", "gemini-4-argon")
+            _call_gemini(mock_client, "system", "user", "gemini-4-carbon")
 
     assert mock_call.call_count == 1
 
 
-def test_model_fallback_not_triggered_when_already_flash():
-    """503 on Flash itself is not retried (would infinite-loop)."""
+def test_model_fallback_not_triggered_when_already_on_fallback():
+    """503 on the fallback model itself is not retried (would infinite-loop)."""
     mock_client = MagicMock()
 
     with patch("stages.report._call_gemini_model") as mock_call:
@@ -166,11 +166,11 @@ def test_successful_call_returns_text_and_model():
 
     with patch("stages.report._call_gemini_model", return_value="Great report"):
         text, actual_model = _call_gemini(
-            mock_client, "system", "user", "gemini-3.8-flash"
+            mock_client, "system", "user", "gemini-helium"
         )
 
     assert text == "Great report"
-    assert actual_model == "gemini-3.8-flash"
+    assert actual_model == "gemini-helium"
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +206,7 @@ def test_claude_max_tokens_stop_raises():
     with patch("anthropic.Anthropic") as mock_cls:
         mock_cls.return_value.messages.create.return_value = msg
         with pytest.raises(RuntimeError, match="truncated"):
-            _call_claude_model("key", "system", "user", "claude-sonnet-5-5")
+            _call_claude_model("key", "system", "user", "claude-sonnet-5-6")
 
 
 def test_gemini_max_tokens_finish_raises():
@@ -217,7 +217,7 @@ def test_gemini_max_tokens_finish_raises():
     client = MagicMock()
     client.models.generate_content.return_value = response
     with pytest.raises(RuntimeError, match="truncated"):
-        _call_gemini_model(client, "system", "user", "gemini-4-argon")
+        _call_gemini_model(client, "system", "user", "gemini-4-carbon")
 
 
 def test_gemini_normal_finish_returns_text():
@@ -226,7 +226,7 @@ def test_gemini_normal_finish_returns_text():
     response.candidates = [MagicMock(finish_reason="FinishReason.STOP")]
     client = MagicMock()
     client.models.generate_content.return_value = response
-    assert _call_gemini_model(client, "system", "user", "gemini-3.8-flash") == "Full report"
+    assert _call_gemini_model(client, "system", "user", "gemini-helium") == "Full report"
 
 
 # ---------------------------------------------------------------------------
@@ -235,7 +235,7 @@ def test_gemini_normal_finish_returns_text():
 
 def test_report_saved_to_correct_path(tmp_path, sample_segments):
     """Report file is saved to output_dir with _report.md suffix."""
-    with patch("stages.report._call_gemini", return_value=("# Report content", "gemini-3.8-flash")):
+    with patch("stages.report._call_gemini", return_value=("# Report content", "gemini-helium")):
         with patch("stages.report._genai") as mock_genai:
             mock_genai.Client.return_value = MagicMock()
             from stages import report as report_module
@@ -250,7 +250,7 @@ def test_report_saved_to_correct_path(tmp_path, sample_segments):
                 audio_duration=15.8,
                 speaker_counts={"Speaker A": 2, "Speaker B": 1},
                 prompts_dir=str(tmp_path / "prompts"),
-                analysis_model="gemini-3.8-flash",
+                analysis_model="gemini-helium",
                 gemini_api_key="fake-key",
             )
 
@@ -281,7 +281,7 @@ def test_report_saved_to_correct_path_claude(tmp_path, sample_segments):
 
 def test_report_file_contains_report_body(tmp_path, sample_segments):
     """Report file contains the text returned by _call_gemini."""
-    with patch("stages.report._call_gemini", return_value=("Unique report body text", "gemini-3.8-flash")):
+    with patch("stages.report._call_gemini", return_value=("Unique report body text", "gemini-helium")):
         with patch("stages.report._genai") as mock_genai:
             mock_genai.Client.return_value = MagicMock()
             from stages import report as report_module
@@ -296,7 +296,7 @@ def test_report_file_contains_report_body(tmp_path, sample_segments):
                 audio_duration=None,
                 speaker_counts={"Speaker A": 2, "Speaker B": 1},
                 prompts_dir=str(tmp_path / "prompts"),
-                analysis_model="gemini-3.8-flash",
+                analysis_model="gemini-helium",
                 gemini_api_key="fake-key",
             )
 
@@ -310,7 +310,7 @@ def test_run_requires_gemini_api_key(tmp_path, sample_segments):
     s = Settings()
     s.gemini_api_key = ""
     with pytest.raises(EnvironmentError, match="GEMINI_API_KEY"):
-        s.validate_for_report("gemini-3.8-flash")
+        s.validate_for_report("gemini-helium")
 
 
 def test_run_requires_anthropic_api_key(tmp_path, sample_segments):
@@ -331,7 +331,7 @@ def test_report_output_does_not_contain_api_key(tmp_path, sample_segments):
     fake_gemini_key = "FAKE-GEMINI-KEY-SHOULD-NOT-APPEAR"
     fake_anthropic_key = "FAKE-ANTHROPIC-KEY-SHOULD-NOT-APPEAR"
 
-    with patch("stages.report._call_gemini", return_value=("Report body", "gemini-3.8-flash")):
+    with patch("stages.report._call_gemini", return_value=("Report body", "gemini-helium")):
         with patch("stages.report._genai") as mock_genai:
             mock_genai.Client.return_value = MagicMock()
             from stages import report as report_module
@@ -346,7 +346,7 @@ def test_report_output_does_not_contain_api_key(tmp_path, sample_segments):
                 audio_duration=None,
                 speaker_counts={"Speaker A": 2, "Speaker B": 1},
                 prompts_dir=str(tmp_path / "prompts"),
-                analysis_model="gemini-3.8-flash",
+                analysis_model="gemini-helium",
                 gemini_api_key=fake_gemini_key,
                 anthropic_api_key=fake_anthropic_key,
             )

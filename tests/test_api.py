@@ -56,12 +56,12 @@ def _make_job_dir(base_dir, job_id):
 # ALLOWED_MODELS
 # ---------------------------------------------------------------------------
 
-def test_allowed_models_contains_gemini_flash():
-    assert "gemini-3.8-flash" in ALLOWED_MODELS
+def test_allowed_models_contains_gemini_helium():
+    assert "gemini-helium" in ALLOWED_MODELS
 
 
-def test_allowed_models_contains_gemini_pro():
-    assert "gemini-4-argon" in ALLOWED_MODELS
+def test_allowed_models_contains_gemini_carbon():
+    assert "gemini-4-carbon" in ALLOWED_MODELS
 
 
 def test_allowed_models_contains_claude_haiku():
@@ -69,13 +69,17 @@ def test_allowed_models_contains_claude_haiku():
 
 
 def test_allowed_models_contains_claude_sonnet():
-    assert "claude-sonnet-5-5" in ALLOWED_MODELS
+    assert "claude-sonnet-5-6" in ALLOWED_MODELS
+
+
+def test_allowed_models_contains_claude_opus():
+    assert "claude-opus-5-6" in ALLOWED_MODELS
 
 
 def test_allowed_models_matches_registry():
     from models import MODELS
     assert ALLOWED_MODELS == list(MODELS)
-    assert len(ALLOWED_MODELS) == 4
+    assert len(ALLOWED_MODELS) == 5
 
 
 def test_allowed_models_exclude_legacy_ids():
@@ -483,7 +487,7 @@ def test_error_message_from_validate_for_report_contains_no_key():
     s_empty_gemini = Settings()
     s_empty_gemini.gemini_api_key = ""
     try:
-        s_empty_gemini.validate_for_report("gemini-3.8-flash")
+        s_empty_gemini.validate_for_report("gemini-helium")
     except EnvironmentError as e:
         assert "SUPER-SECRET" not in str(e)
 
@@ -796,16 +800,16 @@ def _post_analyse(client, **fields):
 
 
 def test_analysis_model_alone_is_used(client, capsys):
-    _, job = _post_report(client, analysis_model="claude-sonnet-5-5")
-    assert job["analysis_model"] == "claude-sonnet-5-5"
-    assert job["params"]["analysis_model"] == "claude-sonnet-5-5"
+    _, job = _post_report(client, analysis_model="claude-opus-5-6")
+    assert job["analysis_model"] == "claude-opus-5-6"
+    assert job["params"]["analysis_model"] == "claude-opus-5-6"
     assert "gemini_model" not in job
     assert "gemini_model" not in capsys.readouterr().out
 
 
 def test_ignored_gemini_model_falls_back_to_default(client, capsys):
     from models import DEFAULT_MODEL
-    _, job = _post_report(client, gemini_model="gemini-3.8-flash")
+    _, job = _post_report(client, gemini_model="gemini-helium")
     assert job["analysis_model"] == DEFAULT_MODEL
     assert "gemini_model" not in job
     assert capsys.readouterr().out.count(_IGNORED_LINE) == 1
@@ -813,15 +817,15 @@ def test_ignored_gemini_model_falls_back_to_default(client, capsys):
 
 def test_ignored_gemini_model_on_analyse_falls_back_to_default(client, capsys):
     from models import DEFAULT_MODEL
-    _, job = _post_analyse(client, gemini_model="gemini-4-argon")
+    _, job = _post_analyse(client, gemini_model="gemini-4-carbon")
     assert job["analysis_model"] == DEFAULT_MODEL
     assert job["params"]["analysis_model"] == DEFAULT_MODEL
     assert capsys.readouterr().out.count(_IGNORED_LINE) == 1
 
 
 def test_both_fields_sent_gemini_model_ignored(client, capsys):
-    _, job = _post_report(client, analysis_model="claude-sonnet-5-5", gemini_model="gemini-4-argon")
-    assert job["analysis_model"] == "claude-sonnet-5-5"
+    _, job = _post_report(client, analysis_model="claude-opus-5-6", gemini_model="gemini-4-carbon")
+    assert job["analysis_model"] == "claude-opus-5-6"
     assert capsys.readouterr().out.count(_IGNORED_LINE) == 1
 
 
@@ -847,6 +851,17 @@ def test_legacy_id_via_analysis_model_is_remapped(client, capsys):
     assert "Legacy model ID 'claude-haiku-4-5-20251001'" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("old,new", [
+    ("claude-sonnet-5-5", "claude-sonnet-5-6"),
+    ("gemini-3.8-flash", "gemini-helium"),
+    ("gemini-4-argon", "gemini-4-carbon"),
+])
+def test_model_removed_from_the_list_is_remapped(client, old, new):
+    """A browser that saved a removed model keeps its provider."""
+    _, job = _post_report(client, analysis_model=old)
+    assert job["analysis_model"] == new
+
+
 def test_unknown_analysis_model_falls_back_to_default(client):
     from models import DEFAULT_MODEL
     _, job = _post_report(client, analysis_model="gpt-4o")
@@ -854,9 +869,9 @@ def test_unknown_analysis_model_falls_back_to_default(client):
 
 
 def test_analyse_endpoint_accepts_analysis_model(client):
-    _, job = _post_analyse(client, analysis_model="gemini-4-argon")
-    assert job["analysis_model"] == "gemini-4-argon"
-    assert job["params"]["analysis_model"] == "gemini-4-argon"
+    _, job = _post_analyse(client, analysis_model="gemini-4-carbon")
+    assert job["analysis_model"] == "gemini-4-carbon"
+    assert job["params"]["analysis_model"] == "gemini-4-carbon"
 
 
 def test_gemini_model_not_in_openapi_schema(client):
@@ -865,9 +880,9 @@ def test_gemini_model_not_in_openapi_schema(client):
 
 
 def test_status_has_no_gemini_model_mirror(client):
-    job_id, _ = _post_report(client, analysis_model="claude-sonnet-5-5")
+    job_id, _ = _post_report(client, analysis_model="claude-opus-5-6")
     body = client.get(f"/status/{job_id}").json()
-    assert body["analysis_model"] == "claude-sonnet-5-5"
+    assert body["analysis_model"] == "claude-opus-5-6"
     assert "gemini_model" not in body
     assert "gemini_model" not in body["params"]
 

@@ -101,7 +101,7 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [x] **Sub-modes renamed** — "Analyse Audio" and "Report from Transcript"
 - [x] **Model selector helper text** — explains Claude Haiku vs Sonnet and Gemini Flash vs Pro tradeoffs
 - [x] **Demo tab Markdown rendering fixed**
-- [x] **Unit test suite** — pytest, 4 modules (config, export, api, report), 88 tests, all passing; includes API key leak prevention tests across all output surfaces (now 11 modules, 337 tests — see v1.1)
+- [x] **Unit test suite** — pytest, 4 modules (config, export, api, report), 88 tests, all passing; includes API key leak prevention tests across all output surfaces (now 11 modules, 347 tests — see v1.1)
 - [x] **Integration tests completed manually** — full pipeline on real M4A files, all stages, Claude and Gemini models, two-pass renaming workflow
 - [x] **API tests completed manually** — all endpoints validated: /analyse, /report-from-json, /status, /reconnect, /download/*, WebSocket, disk recovery
 
@@ -135,6 +135,7 @@ Moved to v1.0 — terminal workflow is sufficient for current use.
 - [ ] **Stage 5 progress bar** — Stage 5 sends only a 10 s heartbeat; no `phase` / `percent` while the LLM call or chunk synthesis runs
 - [ ] **One-command two-part merge** — a split recording currently takes two pipeline runs, `tools/merge_transcripts.py`, then `--from-json`; do it in one command
 - [x] **Model registry and 5.5 / 3.8 migration** — `models.py` is the single source of Stage 5 model IDs; models moved to `claude-haiku-5-5` (default), `claude-sonnet-5-5`, `gemini-3.8-flash`, `gemini-4-argon`; legacy IDs remapped with a log line; Claude thinking blocks handled; truncated output raises; CLI gains `--report-model` and now passes the Anthropic key (CLI Claude reports previously failed auth)
+- [x] **Model refresh (2026-12-30)** — default `claude-sonnet-5-6` (was `claude-haiku-5-5`); `claude-opus-5-6` added; Gemini is now `gemini-helium` (also the 503 fallback) and `gemini-4-carbon`; Sonnet 5.5, 3.8 Flash and 4 Argon removed and remapped
 - [x] **Rename `gemini_model` to `analysis_model` (2026-10-14)** — API field, job dict key, `report.run()` / `validate_for_report()` params; `gemini_model` kept as a deprecated form alias (new field wins if both sent) and as a `/status` mirror
 - [x] **Remove the `gemini_model` alias (2026-10-14)** — Lovable frontend sends `analysis_model` (confirmed with a real report, no deprecation line); form alias and `/status` mirror removed; a stale client still sending `gemini_model` gets the default model and `[models] Ignored removed field 'gemini_model'; send 'analysis_model'` instead of an error; legacy model-ID remapping kept
 - [x] **Stream Stage 3 audio slices** — `transcribe.py` reads each diarization segment from disk via `_WavReader` instead of loading the whole clean WAV; audio cost dropped from ~2x file size to a flat ~25 MB

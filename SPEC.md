@@ -24,7 +24,7 @@ A local Python pipeline that processes a recorded voice call and produces a clea
 | `--dry-run` | CLI flag | Validate config and input without running any stage |
 | `--skip-preprocess` | CLI flag | Skip Stage 1; `--input` must be a clean 16 kHz mono WAV |
 | `--report` | CLI flag | Run Stage 5: generate an analysis report via the Claude or Gemini API |
-| `--report-model MODEL` | CLI arg | Stage 5 model: `claude-haiku-5-5` (default), `claude-sonnet-5-5`, `gemini-3.8-flash`, `gemini-4-argon`. Legacy IDs are remapped. |
+| `--report-model MODEL` | CLI arg | Stage 5 model: `claude-sonnet-5-6` (default), `claude-haiku-5-5`, `claude-opus-5-6`, `gemini-helium`, `gemini-4-carbon`. Legacy IDs are remapped. |
 
 CLI flags override `.env` values when both are present.
 
@@ -215,15 +215,15 @@ Supports both Anthropic Claude (`claude-*` models) and Google Gemini (`gemini-*`
 
 | Step | Implementation |
 |------|---------------|
-| Default API | `anthropic` SDK, `claude-haiku-5-5` model (`claude-sonnet-5-5` also available) |
-| Alternative API | `google-genai` SDK, `gemini-3.8-flash` or `gemini-4-argon` |
+| Default API | `anthropic` SDK, `claude-sonnet-5-6` model (`claude-haiku-5-5` and `claude-opus-5-6` also available) |
+| Alternative API | `google-genai` SDK, `gemini-helium` or `gemini-4-carbon` |
 | Prompt | Loaded from `prompts/<context>.md`; falls back to built-in defaults |
 | Metadata | Source file, context, speaker count, audio duration, per-speaker segment counts |
 | Context hints | Optional `context_hints` parameter prepended to system prompt under a header that marks them as authoritative facts: correct spelling of names, places, and terms, and who each speaker is (trusted over the speaker labels) |
 | Chunking | Transcripts >500k chars split into overlapping chunks; partial reports synthesised in a second API call |
 | Output | `output/<name>_<YYYYMMDD_HHMMSS>_report.md` — header includes source, context, speakers, actual model used, and timestamp |
 | Terminal preview | First 20 lines of the report are printed after Stage 5 completes |
-| Fallback | Claude models fall back to `claude-haiku-5-5` on failure; Gemini models fall back to `gemini-3.8-flash` on 503 |
+| Fallback | Claude models fall back to `claude-haiku-5-5` on failure; Gemini models fall back to `gemini-helium` on 503 |
 | Truncation | A response stopped by the output token limit raises an error rather than writing a truncated report |
 | Warnings | `run(warnings=...)` adds `Warning:` lines to the metadata block the model sees and `**Warning:** ...` lines to the report header after `**Generated:**`; with no warnings both are unchanged. `--from-json` and `/report-from-json` take them from the uploaded file's `metadata.warnings` |
 

@@ -17,9 +17,23 @@ from models import (
 # Registry shape
 # ---------------------------------------------------------------------------
 
-def test_default_model_is_haiku_5_5():
-    assert DEFAULT_MODEL == "claude-haiku-5-5"
+def test_default_model_is_sonnet_5_6():
+    assert DEFAULT_MODEL == "claude-sonnet-5-6"
     assert DEFAULT_MODEL in MODELS
+
+
+def test_registry_lists_exactly_the_current_models():
+    assert list(MODELS) == [
+        "claude-haiku-5-5",
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
+        "gemini-helium",
+        "gemini-4-carbon",
+    ]
+
+
+def test_fallback_is_the_cheap_model_of_each_provider():
+    assert FALLBACK_MODELS == {"anthropic": "claude-haiku-5-5", "google": "gemini-helium"}
 
 
 def test_every_model_has_label_and_known_provider():
@@ -51,9 +65,12 @@ def test_allowed_model_passes_through_silently(model_id, capsys):
 
 @pytest.mark.parametrize("old,new", [
     ("claude-haiku-4-5-20251001", "claude-haiku-5-5"),
-    ("claude-sonnet-4-6", "claude-sonnet-5-5"),
-    ("gemini-3-flash-preview", "gemini-3.8-flash"),
-    ("gemini-3.1-pro-preview", "gemini-4-argon"),
+    ("claude-sonnet-4-6", "claude-sonnet-5-6"),
+    ("claude-sonnet-5-5", "claude-sonnet-5-6"),
+    ("gemini-3-flash-preview", "gemini-helium"),
+    ("gemini-3.8-flash", "gemini-helium"),
+    ("gemini-3.1-pro-preview", "gemini-4-carbon"),
+    ("gemini-4-argon", "gemini-4-carbon"),
 ])
 def test_legacy_id_remapped_with_log_line(old, new, capsys):
     assert resolve_model(old) == new
@@ -79,9 +96,10 @@ def test_missing_value_falls_back_to_default(value):
 
 def test_provider_for_registry_models():
     assert provider_for("claude-haiku-5-5") == "anthropic"
-    assert provider_for("claude-sonnet-5-5") == "anthropic"
-    assert provider_for("gemini-3.8-flash") == "google"
-    assert provider_for("gemini-4-argon") == "google"
+    assert provider_for("claude-sonnet-5-6") == "anthropic"
+    assert provider_for("claude-opus-5-6") == "anthropic"
+    assert provider_for("gemini-helium") == "google"
+    assert provider_for("gemini-4-carbon") == "google"
 
 
 def test_provider_for_unregistered_ids_uses_prefix():

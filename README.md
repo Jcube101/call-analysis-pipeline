@@ -126,7 +126,7 @@ Edit `.env` and fill in:
 - `HUGGINGFACE_TOKEN` — required for speaker diarization. Get a token at https://huggingface.co/settings/tokens, then accept the model license at https://huggingface.co/pyannote/speaker-diarization-3.1
 - `ANTHROPIC_API_KEY` — required for `--report` with Claude models (default). Get a key at https://console.anthropic.com/settings/keys
 - `GEMINI_API_KEY` — required for `--report` with Gemini models. Get a free key at https://aistudio.google.com/app/apikey
-- Supported models (selectable via the web UI, the `analysis_model` API parameter, or `--report-model` on the CLI): `claude-haiku-5-5` (default, fast and cost-effective), `claude-sonnet-5-5` (deeper analysis), `gemini-3.8-flash` (reliable for long transcripts), `gemini-4-argon` (deeper analysis). The list lives in `models.py`. Old IDs from earlier versions are remapped to their successors.
+- Supported models (selectable via the web UI, the `analysis_model` API parameter, or `--report-model` on the CLI): `claude-sonnet-5-6` (default), `claude-haiku-5-5` (cheapest), `claude-opus-5-6` (premium), `gemini-helium`, `gemini-4-carbon` (no free tier). The list lives in `models.py`. Old and removed IDs are remapped to their successors.
 - **Removed (2026-10-14):** the old API field `gemini_model` (renamed `analysis_model`, since it carries Claude and Gemini models) is no longer read. A request that still sends it is not rejected: the value is ignored, the default model is used unless `analysis_model` is also sent, and the server prints `[models] Ignored removed field 'gemini_model'; send 'analysis_model'`.
 - `CONVERSATION_CONTEXT` — `friend`, `work`, `work_interview`, `user_interview`, `public_interview`, or `date` (default: `date`)
 - `NUM_SPEAKERS` — integer (e.g. `2`) or leave blank for auto-detection
@@ -176,8 +176,8 @@ python main.py --input input/call.mp3 --context work --num-speakers 3
 # Generate an AI analysis report after transcription
 python main.py --input input/call.mp3 --context work --report
 
-# Choose the report model (default: claude-haiku-5-5)
-python main.py --input input/call.mp3 --report --report-model gemini-3.8-flash
+# Choose the report model (default: claude-sonnet-5-6)
+python main.py --input input/call.mp3 --report --report-model gemini-helium
 
 # Use fast transcription mode (per-turn, 10-20x fewer Whisper calls than accurate)
 python main.py --input input/call.mp3 --transcription-mode fast
@@ -244,7 +244,7 @@ The completion banner shows a full run summary:
 
 ### Analysis report (Stage 5)
 
-When `--report` is passed, Stage 5 sends the transcript to an LLM and writes a context-aware Markdown report. By default it uses `claude-haiku-5-5` via the Anthropic API; Gemini models are also supported. Pick the model with `--report-model` (CLI) or the `analysis_model` parameter (API); the provider comes from the registry in `models.py`. The prompt is loaded from `prompts/<context>.md` — edit these files freely to customise the analysis focus. The report header includes the model that was actually used (including any fallback).
+When `--report` is passed, Stage 5 sends the transcript to an LLM and writes a context-aware Markdown report. By default it uses `claude-sonnet-5-6` via the Anthropic API; Gemini models are also supported. Pick the model with `--report-model` (CLI) or the `analysis_model` parameter (API); the provider comes from the registry in `models.py`. The prompt is loaded from `prompts/<context>.md` — edit these files freely to customise the analysis focus. The report header includes the model that was actually used (including any fallback).
 
 Each prompt defines structured output sections and includes the same "Identifying speakers" block (pyannote's diarisation can flip labels on long recordings). It tells the model to treat who-is-who facts in the context hints as ground truth, otherwise to identify speakers from what they say rather than from the labels, to write "one of them" when the evidence is weak, to avoid numbers about who talked more when the labels are unreliable, and to state its identification confidence once, as the report's first line.
 
@@ -410,7 +410,7 @@ Run the pytest unit test suite:
 pytest tests/ -v
 ```
 
-337 tests across 11 modules. Covers: the default conversation context (`date`) and what a job with no context or an invalid one gets, that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
+347 tests across 11 modules. Covers: the default conversation context (`date`) and what a job with no context or an invalid one gets, that `.env.example` and `config.py` name the same settings, that `PIPELINE_SEED` is applied where both models load, the Stage 2 memory preflight (message, estimate per batch size) and the commit-headroom log line, config loading including `DIARIZATION_BATCH_SIZE`, export formatting (including warning lines), API job recovery, the `analysis_model` field and the removed `gemini_model` field, re-identification warnings end to end, the Whisper release after each job, report prompt loading and warning headers, the context-hints header and the shared "Identifying speakers" prompt block, model fallback and the model registry, the progress throttle, the Stage 2 re-identification outcome, `tools/merge_transcripts.py`, `tools/swap_speakers.py`, and API key leak prevention across all output surfaces.
 
 ### Integration tests (manual, completed)
 
@@ -536,7 +536,7 @@ call-analysis-pipeline/
 ├── tools/
 │   ├── merge_transcripts.py  # Merge part 1 + part 2 transcript JSONs
 │   └── swap_speakers.py      # Swap two speaker labels in a transcript JSON
-├── tests/                # pytest unit tests (337)
+├── tests/                # pytest unit tests (347)
 ├── prompts/
 │   ├── friend.md              # Analysis prompt for friend conversations
 │   ├── work.md                # Analysis prompt for work conversations
