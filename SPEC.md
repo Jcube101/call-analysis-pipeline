@@ -337,7 +337,7 @@ pip install -r requirements.txt
 | POST | `/analyse` | Multipart upload (audio file + form params, incl. `analysis_model`); starts pipeline; returns `{"job_id": "..."}` |
 | POST | `/report-from-json` | Multipart upload (transcript JSON + form params, incl. `analysis_model`); runs Stage 5 only; returns `{"job_id": "..."}` |
 | GET | `/status/{job_id}` | Returns the job dict as is, including `status`, the current stage, `warnings` and `reid` (raw Stage 2 outcome, or `null`) |
-| GET | `/reconnect/{job_id}` | Returns full job state: transcript, report, metadata, status, `warnings` |
+| GET | `/reconnect/{job_id}` | Returns full job state: transcript, report, `report_error`, metadata, status, `warnings` |
 | GET | `/download/{job_id}/transcript` | `.txt` transcript file |
 | GET | `/download/{job_id}/json` | `transcript_named.json` if present, else timestamped `.json` |
 | GET | `/download/{job_id}/report` | `*_report.md` file (`text/markdown`) |
