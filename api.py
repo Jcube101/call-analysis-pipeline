@@ -63,7 +63,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from config import Settings, settings
+from config import DEFAULT_CONTEXT, Settings, settings
 from models import DEFAULT_MODEL, resolve_model
 
 # Same cp1252 problem main.py has: the stage modules this server runs print
@@ -767,7 +767,7 @@ def _run_report_from_json(job_id: str, json_path: str, params: dict) -> None:
         # carries, so a re-upload keeps the original run's warnings.
         warnings = export.clean_warnings(json_meta.get("warnings"))
 
-        json_context = json_meta.get("context", "friend")
+        json_context = json_meta.get("context")
         json_num_speakers = json_meta.get("num_speakers")
         json_source_file = json_meta.get("source_file", os.path.basename(json_path))
 
@@ -931,7 +931,7 @@ async def analyse(
 
     analysis_model = await _select_analysis_model(request, analysis_model)
     if context is not None and context not in ALLOWED_CONTEXTS:
-        context = "friend"
+        context = DEFAULT_CONTEXT
 
     job_id = str(uuid.uuid4())
     job_dir = f"output/jobs/{job_id}"
@@ -995,7 +995,7 @@ async def report_from_json(
 ):
     analysis_model = await _select_analysis_model(request, analysis_model)
     if context is not None and context not in ALLOWED_CONTEXTS:
-        context = "friend"
+        context = DEFAULT_CONTEXT
 
     # Read bytes first so we can inspect the metadata before choosing a folder
     content = await file.read()

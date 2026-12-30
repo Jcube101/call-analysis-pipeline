@@ -1727,3 +1727,65 @@ def test_preflight_app_names_stay_on_the_server(client, monkeypatch, capsys, tmp
         assert "ZZ-Secret-Notes: 0.9 GB (1 process)" in out
     finally:
         jobs.pop(job_id, None)
+
+
+# ---------------------------------------------------------------------------
+# The context a job gets when the request names none, or an invalid one
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def startup_context(monkeypatch):
+    """
+    Rebuild api's startup defaults without the developer's .env, which config
+    loads into the environment and which would otherwise decide these tests.
+    Call it with a CONVERSATION_CONTEXT value, or with nothing for unset.
+    """
+    from config import Settings
+    before = dict(_api.settings.__dict__)
+
+    def build(value=None):
+        if value is None:
+            monkeypatch.delenv("CONVERSATION_CONTEXT", raising=False)
+        else:
+            monkeypatch.setenv("CONVERSATION_CONTEXT", value)
+        monkeypatch.setattr(_api, "_default_settings", dict(Settings().__dict__))
+
+    yield build
+    _api.settings.__dict__.update(before)
+
+
+@pytest.mark.parametrize("configured, expected", [(None, "date"), ("work", "work")])
+def test_analyse_with_no_context(client, startup_context, configured, expected):
+    startup_context(configured)
+    job_id, job = _post_analyse(client)
+    try:
+        _api._configure_settings(job["params"])
+        assert _api.settings.context == expected
+    finally:
+        jobs.pop(job_id, None)
+
+
+@pytest.mark.parametrize("post", [_post_analyse, _post_report])
+def test_invalid_context_is_replaced_with_date(client, post):
+    job_id, job = post(client, context="interview")
+    try:
+        assert job["params"]["context"] == "date"
+    finally:
+        jobs.pop(job_id, None)
+
+
+@pytest.mark.parametrize("configured, metadata, expected", [
+    (None, {}, "date"),
+    ("work", {}, "work"),
+    (None, {"context": "friend"}, "friend"),
+])
+def test_report_from_json_with_no_context_sent(
+    client, monkeypatch, startup_context, configured, metadata, expected
+):
+    """The transcript's own context wins; without one, the configured default."""
+    startup_context(configured)
+    job_id, _, calls = _run_report_job(client, monkeypatch, metadata)
+    try:
+        assert calls[0]["context"] == expected
+    finally:
+        jobs.pop(job_id, None)

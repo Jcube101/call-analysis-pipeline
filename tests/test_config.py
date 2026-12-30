@@ -20,11 +20,18 @@ def test_default_values():
     assert isinstance(s.word_timestamps, bool)
 
 
-def test_context_default_is_friend(monkeypatch):
-    """Default context is friend when env var is not set."""
+def test_context_default_is_date(monkeypatch):
+    """Default context is date when env var is not set."""
     monkeypatch.delenv("CONVERSATION_CONTEXT", raising=False)
     s = Settings()
-    assert s.context == "friend"
+    assert s.context == "date"
+
+
+def test_env_example_context_is_the_code_default(monkeypatch):
+    """A .env copied from the example must give the same context as no .env."""
+    monkeypatch.delenv("CONVERSATION_CONTEXT", raising=False)
+    example = dotenv_values(_REPO_ROOT / ".env.example", encoding="utf-8")
+    assert example["CONVERSATION_CONTEXT"] == Settings().context == "date"
 
 
 def test_num_speakers_default_is_none(monkeypatch):
@@ -129,11 +136,11 @@ def test_validate_for_report_passes_with_anthropic_key(monkeypatch):
     s.validate_for_report("claude-haiku-5-5")  # should not raise
 
 
-def test_invalid_context_env_var_defaults_to_friend(monkeypatch):
-    """Invalid CONVERSATION_CONTEXT env var falls back to 'friend'."""
+def test_invalid_context_env_var_defaults_to_date(monkeypatch):
+    """Invalid CONVERSATION_CONTEXT env var falls back to 'date'."""
     monkeypatch.setenv("CONVERSATION_CONTEXT", "nonsense")
     s = Settings()
-    assert s.context == "friend"
+    assert s.context == "date"
 
 
 def test_num_speakers_parsed_from_env(monkeypatch):

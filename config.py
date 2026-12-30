@@ -16,6 +16,8 @@ load_dotenv()
 
 VALID_CONTEXTS = {"friend", "work", "interview", "work_interview", "user_interview", "date", "public_interview"}
 VALID_TRANSCRIPTION_MODES = {"fast", "accurate"}
+# Used when nothing names a context, and in place of one that is not recognised.
+DEFAULT_CONTEXT = "date"
 DEFAULT_DIARIZATION_BATCH_SIZE = 16
 DEFAULT_PIPELINE_SEED = 0
 _MAX_PIPELINE_SEED = 2**32 - 1  # ctranslate2 takes a 32-bit seed and raises above it
@@ -84,7 +86,7 @@ class Settings:
     )
 
     # Conversation metadata
-    context: str = field(default_factory=lambda: os.getenv("CONVERSATION_CONTEXT", "friend"))
+    context: str = field(default_factory=lambda: os.getenv("CONVERSATION_CONTEXT", DEFAULT_CONTEXT))
 
     # Speaker count — None means let pyannote auto-detect
     num_speakers: Optional[int] = field(default=None)
@@ -153,9 +155,9 @@ class Settings:
         if self.context not in VALID_CONTEXTS:
             print(
                 f"[config] Warning: CONVERSATION_CONTEXT '{self.context}' is not one of "
-                f"{sorted(VALID_CONTEXTS)}. Defaulting to 'friend'."
+                f"{sorted(VALID_CONTEXTS)}. Defaulting to '{DEFAULT_CONTEXT}'."
             )
-            self.context = "friend"
+            self.context = DEFAULT_CONTEXT
 
         # Normalise and validate transcription_mode
         self.transcription_mode = self.transcription_mode.strip().lower()
